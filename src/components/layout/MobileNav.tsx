@@ -18,6 +18,7 @@ import {
     Contact2,
     RefreshCw,
     BarChart3,
+    MessageSquare,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 
@@ -33,6 +34,7 @@ const NAV_ITEMS: NavItem[] = [
     { label: "Rinnovi", href: "/rinnovi", icon: RefreshCw },
     { label: "Consegna Pass", href: "/consegna-pass", icon: Ticket },
     { label: "Leads", href: "/leads", icon: UserPlus },
+    { label: "Invio WhatsApp", href: "/whatsapp", icon: MessageSquare },
     { type: "divider", id: "mdiv-2" },
     { label: "Reportistica", href: "/reportistica", icon: BarChart3 },
     { label: "Chiedi ai Dati", href: "/ask", icon: Sparkles },

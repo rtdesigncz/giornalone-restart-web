@@ -44,3 +44,12 @@ next-env.d.ts
 src_backup_*
 .env*.local
 backups/
+
+# WhatsApp Playwright automation local state
+.whatsapp_session/
+whatsapp_service/.venv/
+whatsapp_service/__pycache__/
+whatsapp_service/tests/__pycache__/
+whatsapp_service/data/
+invii_log.csv
+.pytest_cache/

@@ -6,7 +6,9 @@
     "dev": "next dev --webpack -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "whatsapp:service": "whatsapp_service/.venv/bin/python whatsapp_service/app.py",
+    "whatsapp:chrome": "\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\" --remote-debugging-port=9222 --user-data-dir=\"$PWD/.whatsapp_session\" http://localhost:3000/whatsapp &"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

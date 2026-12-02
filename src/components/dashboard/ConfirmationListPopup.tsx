@@ -1,19 +1,86 @@
 "use client";
 
+import { useState, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { X, MessageCircle, Check, Calendar } from "lucide-react";
+import { X, MessageCircle, Check, Calendar, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getSectionLabel } from "@/lib/sections";
 import { cleanPhone } from "@/lib/whatsapp";
+import QuickAutoSendModal from "@/components/whatsapp/QuickAutoSendModal";
+import {
+    formatItalianDayMonth,
+    normalizeWhatsAppPhone,
+    toTitleCaseFirst,
+    WhatsAppContactItem,
+} from "@/lib/whatsappTemplates";
 
 interface ConfirmationListPopupProps {
     isOpen: boolean;
     onClose: () => void;
     entries: any[];
     onConfirm: (entry: any) => void;
+    onAutoSent?: (entryId: string) => void;
 }
 
-export default function ConfirmationListPopup({ isOpen, onClose, entries, onConfirm }: ConfirmationListPopupProps) {
+export default function ConfirmationListPopup({ isOpen, onClose, entries, onConfirm, onAutoSent }: ConfirmationListPopupProps) {
+    const [autoSendOpen, setAutoSendOpen] = useState(false);
+
+    const autoContacts = useMemo<WhatsAppContactItem[]>(() => {
+        const seen = new Set<string>();
+        return entries.map((e, idx) => {
+            const rawPhone = (e.telefono || "").trim();
+            const { phone, error } = normalizeWhatsAppPhone(rawPhone, "39");
+            const consulenteName = e.consulente?.name || "noi";
+            const ora = e.entry_time ? String(e.entry_time).slice(0, 5) : "--:--";
+            const dataLabel = formatItalianDayMonth(e.entry_date);
+            const nomeClean = toTitleCaseFirst(e.nome) || (e.nome || "").trim();
+            const cognomeClean = toTitleCaseFirst(e.cognome) || (e.cognome || "").trim();
+
+            let status: WhatsAppContactItem["status"] = "valid";
+            let reason = "";
+            let selected = true;
+
+            if (!phone) {
+                status = "invalid";
+                reason = error || "Telefono non valido";
+                selected = false;
+            } else if (e.whatsapp_sent) {
+                seen.add(phone);
+                status = "already_sent";
+                reason = "Conferma già inviata";
+                selected = false;
+            } else if (seen.has(phone)) {
+                status = "duplicate";
+                reason = "Duplicato";
+                selected = false;
+            } else {
+                seen.add(phone);
+            }
+
+            return {
+                row_index: idx,
+                source_id: e.id,
+                raw_phone: rawPhone,
+                phone: phone || "",
+                name: `${nomeClean} ${cognomeClean}`.trim(),
+                subtitle: `${ora} • ${consulenteName}`,
+                status,
+                reason,
+                selected,
+                row: {
+                    nome: nomeClean,
+                    cognome: cognomeClean,
+                    data: dataLabel,
+                    ora,
+                    consulente: consulenteName,
+                    sezione: getSectionLabel(e.section),
+                },
+            };
+        });
+    }, [entries]);
+
+    const pendingValidCount = autoContacts.filter(c => c.status === "valid").length;
+
     if (!isOpen) return null;
 
     const total = entries.length;
@@ -152,15 +219,40 @@ export default function ConfirmationListPopup({ isOpen, onClose, entries, onConf
                 </div>
 
                 {/* Footer */}
-                <div className="px-6 py-4 border-t border-slate-200 flex justify-end flex-shrink-0 bg-slate-50 md:bg-white pb-8 md:pb-4">
+                <div className="px-6 py-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-2.5 flex-shrink-0 bg-slate-50 md:bg-white pb-8 md:pb-4">
+                    {pendingValidCount > 0 ? (
+                        <button
+                            type="button"
+                            onClick={() => setAutoSendOpen(true)}
+                            className="btn bg-emerald-600 hover:bg-emerald-700 text-white w-full sm:w-auto gap-2 shadow-sm"
+                        >
+                            <Send size={15} />
+                            Invia tutte le {pendingValidCount} conferme in automatico
+                        </button>
+                    ) : (
+                        <div />
+                    )}
                     <button
                         onClick={onClose}
-                        className="btn btn-ghost w-full md:w-auto"
+                        className="btn btn-ghost w-full sm:w-auto"
                     >
                         Chiudi
                     </button>
                 </div>
             </div>
+
+            <QuickAutoSendModal
+                isOpen={autoSendOpen}
+                onClose={() => setAutoSendOpen(false)}
+                sourceType="appointments"
+                title="Invio Automatico Conferme Appuntamenti"
+                subtitle="Invia su WhatsApp e segna come inviato solo chi riceve davvero il messaggio"
+                contacts={autoContacts}
+                centerHref="/whatsapp?source=appointments"
+                onRecordSynced={(id) => {
+                    if (onAutoSent) onAutoSent(id);
+                }}
+            />
         </div>,
         document.body
     );

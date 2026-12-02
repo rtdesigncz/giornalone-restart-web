@@ -31,10 +31,18 @@ import {
     Sparkles,
     MessageSquare,
     Ticket,
+    Send,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { cleanPhone } from "@/lib/whatsapp";
+import QuickAutoSendModal from "@/components/whatsapp/QuickAutoSendModal";
+import {
+    formatItalianDayMonth,
+    normalizeWhatsAppPhone,
+    toTitleCaseFirst,
+    WhatsAppContactItem,
+} from "@/lib/whatsappTemplates";
 import ReferralActivationPopup from "./ReferralActivationPopup";
 import PassDeliveryPopup from "./PassDeliveryPopup";
 import PassEditPopup from "./PassEditPopup";
@@ -137,6 +145,7 @@ export default function ConsegnaPassClient() {
 
     // Popup & Drawer State
     const [showDeliveryPopup, setShowDeliveryPopup] = useState(false);
+    const [passAutoSendOpen, setPassAutoSendOpen] = useState(false);
     const [editingPassItem, setEditingPassItem] = useState<PassItem | null>(null);
     const [showActivationPopup, setShowActivationPopup] = useState(false);
     const [selectedPassId, setSelectedPassId] = useState<string | null>(null);
@@ -814,6 +823,59 @@ Che ne pensi? Facci sapere, grazie di cuore!`;
         const diffDays = getDaysDiffFromToday(item.data_consegna);
         return diffDays !== null && diffDays >= 3;
     };
+
+    const passAutoContacts = useMemo<WhatsAppContactItem[]>(() => {
+        const physicalUnactivated = passItems.filter(
+            (i) => (!i.source_type || i.source_type === "pass") && !i.is_lead && !i.data_attivazione
+        );
+        const seen = new Set<string>();
+        return physicalUnactivated.map((item, idx) => {
+            const rawPhone = (item.cliente_telefono || "").trim();
+            const { phone, error } = normalizeWhatsAppPhone(rawPhone, "39");
+            const diffDays = getDaysDiffFromToday(item.data_consegna);
+            const dataConsegnaLabel = formatItalianDayMonth(item.data_consegna);
+            const nomeClean = toTitleCaseFirst(item.cliente_nome) || (item.cliente_nome || "").trim();
+            const cognomeClean = toTitleCaseFirst(item.cliente_cognome) || (item.cliente_cognome || "").trim();
+
+            let status: WhatsAppContactItem["status"] = "valid";
+            let reason = diffDays !== null ? `Consegnato ${diffDays} gg fa` : "";
+            let selected = false;
+
+            if (!phone) {
+                status = "invalid";
+                reason = error || "Telefono non valido";
+            } else if (item.whatsapp_sent_date) {
+                seen.add(phone);
+                status = "already_sent";
+                reason = `Sollecito già inviato il ${formatItalianDayMonth(item.whatsapp_sent_date)}`;
+            } else if (seen.has(phone)) {
+                status = "duplicate";
+                reason = "Cliente già presente";
+            } else {
+                seen.add(phone);
+                selected = diffDays !== null && diffDays >= 3;
+            }
+
+            return {
+                row_index: idx,
+                source_id: item.id,
+                raw_phone: rawPhone,
+                phone: phone || "",
+                name: `${nomeClean} ${cognomeClean}`.trim(),
+                subtitle: dataConsegnaLabel ? `Consegna: ${dataConsegnaLabel}` : undefined,
+                status,
+                reason,
+                selected,
+                row: {
+                    nome: nomeClean,
+                    cognome: cognomeClean,
+                    data_consegna: dataConsegnaLabel,
+                },
+            };
+        });
+    }, [passItems]);
+
+    const passAutoReadyCount = passAutoContacts.filter((c) => c.selected).length;
 
     // Pipeline stage helper (supports unlimited trials)
     const getPipelineInfo = (item: PassItem) => {
@@ -1675,13 +1737,32 @@ Che ne pensi? Facci sapere, grazie di cuore!`;
                     />
                 </div>
                 {activeTab === "distribuzione" ? (
-                    <button
-                        onClick={handleAddPass}
-                        className="w-full md:w-auto px-6 py-2.5 bg-purple-600 text-white rounded-xl font-bold hover:bg-purple-700 transition-colors flex items-center justify-center gap-2 shadow-lg shadow-purple-200 text-sm"
-                    >
-                        <Plus size={18} />
-                        Nuovo Pass Consegnato
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                        {passAutoContacts.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => setPassAutoSendOpen(true)}
+                                className={cn(
+                                    "w-full md:w-auto px-4 py-2.5 rounded-xl font-bold transition-colors flex items-center justify-center gap-2 text-sm",
+                                    passAutoReadyCount > 0
+                                        ? "bg-emerald-600 text-white hover:bg-emerald-700 shadow-lg shadow-emerald-200"
+                                        : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+                                )}
+                            >
+                                <Send size={16} />
+                                {passAutoReadyCount > 0
+                                    ? `Invia ${passAutoReadyCount} solleciti in automatico`
+                                    : "Solleciti WhatsApp"}
+                            </button>
+                        )}
+                        <button
+                            onClick={handleAddPass}
+                            className="w-full md:w-auto px-6 py-2.5 bg-purple-600 text-white rounded-xl font-bold hover:bg-purple-700 transition-colors flex items-center justify-center gap-2 shadow-lg shadow-purple-200 text-sm"
+                        >
+                            <Plus size={18} />
+                            Nuovo Pass Consegnato
+                        </button>
+                    </div>
                 ) : (
                     <button
                         onClick={openManualReferralPopup}
@@ -2136,6 +2217,29 @@ Che ne pensi? Facci sapere, grazie di cuore!`;
                           }
                         : null
                 }
+            />
+
+            <QuickAutoSendModal
+                isOpen={passAutoSendOpen}
+                onClose={() => setPassAutoSendOpen(false)}
+                sourceType="pass"
+                title="Invio Automatico Solleciti Pass Consegnati"
+                subtitle="Pre-selezionati i pass consegnati da 3+ giorni non ancora attivati"
+                contacts={passAutoContacts}
+                centerHref={
+                    selectedGestioneId
+                        ? `/whatsapp?source=pass&gestione=${encodeURIComponent(selectedGestioneId)}`
+                        : "/whatsapp?source=pass"
+                }
+                onRecordSynced={(passId) => {
+                    const nowIso = new Date().toISOString();
+                    setPassItems((prev) =>
+                        prev.map((p) => (p.id === passId ? { ...p, whatsapp_sent_date: nowIso } : p))
+                    );
+                }}
+                onCompleteRefresh={() => {
+                    if (selectedGestioneId) fetchPassItems(selectedGestioneId);
+                }}
             />
 
             <PassEditPopup

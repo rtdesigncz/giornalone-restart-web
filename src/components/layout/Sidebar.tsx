@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { LayoutDashboard, Users, UserPlus, Settings, BarChart3, X, LogOut, CalendarCheck, Ticket, Stethoscope, ChevronRight, PanelLeftClose, PanelLeftOpen, Search, Sparkles, Contact2, RefreshCw } from "lucide-react";
+import { LayoutDashboard, Users, UserPlus, Settings, BarChart3, X, LogOut, CalendarCheck, Ticket, Stethoscope, ChevronRight, PanelLeftClose, PanelLeftOpen, Search, Sparkles, Contact2, RefreshCw, MessageSquare } from "lucide-react";
 import { useState, useEffect } from "react";
 
 type NavItem = 
@@ -18,6 +18,7 @@ const NAV_ITEMS: NavItem[] = [
     { label: "Rinnovi", href: "/rinnovi", icon: RefreshCw },
     { label: "Consegna Pass", href: "/consegna-pass", icon: Ticket },
     { label: "Leads", href: "/leads", icon: UserPlus },
+    { label: "Invio WhatsApp", href: "/whatsapp", icon: MessageSquare },
     { type: "divider", id: "div-2" },
     { label: "Reportistica", href: "/reportistica", icon: BarChart3 },
     { label: "Chiedi ai Dati", href: "/ask", icon: Sparkles },

@@ -849,6 +849,9 @@ export default function DashboardHome() {
                 onClose={() => setConfirmationPopupOpen(false)}
                 entries={dailyTaskEntries}
                 onConfirm={handleConfirmSent}
+                onAutoSent={(entryId) => {
+                    setTodayEntries(prev => prev.map(e => e.id === entryId ? { ...e, whatsapp_sent: true } : e));
+                }}
             />
 
             {/* Call Reminder Popup */}

@@ -1,13 +1,20 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
-import { Save, Trash2, MessageCircle, Edit2, X, Check, Loader2, Euro, FileDown, Plus } from "lucide-react";
+import { Save, Trash2, MessageCircle, Edit2, X, Check, Loader2, Euro, FileDown, Plus, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { cleanPhone } from "@/lib/whatsapp";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import QuickAutoSendModal from "@/components/whatsapp/QuickAutoSendModal";
+import {
+    formatItalianDayMonth,
+    normalizeWhatsAppPhone,
+    toTitleCaseFirst,
+    WhatsAppContactItem,
+} from "@/lib/whatsappTemplates";
 
 interface AppointmentTableProps {
     sessionId: string;
@@ -36,6 +43,66 @@ export default function AppointmentTable({ sessionId, onUpdate }: AppointmentTab
     const [loading, setLoading] = useState(false);
     const [sessionData, setSessionData] = useState<any>(null);
     const [slots, setSlots] = useState<string[]>([]);
+    const [autoSendOpen, setAutoSendOpen] = useState(false);
+
+    const medicalAutoContacts = useMemo<WhatsAppContactItem[]>(() => {
+        const seen = new Set<string>();
+        const booked = slots
+            .map((slot) => appointments[slot])
+            .filter(Boolean);
+        const dataLabel = formatItalianDayMonth(sessionData?.date);
+
+        return booked.map((app: any, idx: number) => {
+            const rawPhone = (app.client_phone || "").trim();
+            const { phone, error } = normalizeWhatsAppPhone(rawPhone, "39");
+            const ora = app.time_slot ? String(app.time_slot).slice(0, 5) : "--:--";
+            const prezzo = app.price !== null && app.price !== undefined ? String(app.price) : "35";
+            const nomeClean = toTitleCaseFirst(app.client_name) || (app.client_name || "").trim();
+            const cognomeClean = toTitleCaseFirst(app.client_surname) || (app.client_surname || "").trim();
+
+            let status: WhatsAppContactItem["status"] = "valid";
+            let reason = "";
+            let selected = true;
+
+            if (!phone) {
+                status = "invalid";
+                reason = error || "Telefono non valido";
+                selected = false;
+            } else if (app.whatsapp_sent) {
+                seen.add(phone);
+                status = "already_sent";
+                reason = "Reminder già inviato";
+                selected = false;
+            } else if (seen.has(phone)) {
+                status = "duplicate";
+                reason = "Duplicato";
+                selected = false;
+            } else {
+                seen.add(phone);
+            }
+
+            return {
+                row_index: idx,
+                source_id: app.id,
+                raw_phone: rawPhone,
+                phone: phone || "",
+                name: `${nomeClean} ${cognomeClean}`.trim(),
+                subtitle: `${ora} • €${prezzo}`,
+                status,
+                reason,
+                selected,
+                row: {
+                    nome: nomeClean,
+                    cognome: cognomeClean,
+                    data: dataLabel,
+                    ora,
+                    prezzo,
+                },
+            };
+        });
+    }, [slots, appointments, sessionData?.date]);
+
+    const pendingMedicalCount = medicalAutoContacts.filter((c) => c.status === "valid").length;
 
     // Editing State
     const [editingSlot, setEditingSlot] = useState<string | null>(null);
@@ -273,7 +340,24 @@ Ti aspettiamo!`;
 
     return (
         <div className="flex flex-col gap-4">
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+                {medicalAutoContacts.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => setAutoSendOpen(true)}
+                        className={cn(
+                            "btn gap-2 text-sm",
+                            pendingMedicalCount > 0
+                                ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                                : "btn-outline"
+                        )}
+                    >
+                        <Send size={15} />
+                        {pendingMedicalCount > 0
+                            ? `Invia ${pendingMedicalCount} reminder in automatico`
+                            : "Invio WhatsApp Visite"}
+                    </button>
+                )}
                 <button onClick={exportPDF} className="btn btn-outline gap-2 text-sm">
                     <FileDown size={16} /> Esporta PDF
                 </button>
@@ -561,6 +645,28 @@ Ti aspettiamo!`;
                     })}
                 </div>
             </div>
+
+            <QuickAutoSendModal
+                isOpen={autoSendOpen}
+                onClose={() => setAutoSendOpen(false)}
+                sourceType="medical"
+                title="Invio Automatico Reminder Visite Mediche"
+                subtitle={
+                    sessionData?.date
+                        ? `Sessione del ${formatItalianDayMonth(sessionData.date)} • Aggiorna lo stato solo dopo l'invio effettivo`
+                        : "Invia reminder WhatsApp ai prenotati"
+                }
+                contacts={medicalAutoContacts}
+                centerHref={`/whatsapp?source=medical&session=${encodeURIComponent(sessionId)}`}
+                onRecordSynced={() => {
+                    fetchAppointments();
+                    if (onUpdate) onUpdate();
+                }}
+                onCompleteRefresh={() => {
+                    fetchAppointments();
+                    if (onUpdate) onUpdate();
+                }}
+            />
         </div>
     );
 }
