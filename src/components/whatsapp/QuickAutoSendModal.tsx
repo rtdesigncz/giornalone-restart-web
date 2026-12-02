@@ -22,6 +22,7 @@ import {
   WifiOff,
   Check,
   CheckCheck,
+  Download,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -33,8 +34,14 @@ import {
   resetTemplate,
   renderWhatsAppTemplate,
   markSourceRecordSent,
-  getWhatsAppServiceBase,
 } from "@/lib/whatsappTemplates";
+import {
+  WhatsAppEngineMode,
+  detectWhatsAppEngine,
+  getWhatsAppStatus,
+  startWhatsAppSend,
+  stopWhatsAppSend,
+} from "@/lib/whatsappTransport";
 
 interface QuickAutoSendModalProps {
   isOpen: boolean;
@@ -81,7 +88,9 @@ export default function QuickAutoSendModal({
   onCompleteRefresh,
 }: QuickAutoSendModalProps) {
   const [mounted, setMounted] = useState(false);
+  const [engineMode, setEngineMode] = useState<WhatsAppEngineMode>("offline");
   const [serviceOnline, setServiceOnline] = useState<boolean | null>(null);
+  const [engineLabel, setEngineLabel] = useState<string>("");
   const [chromeSameWindow, setChromeSameWindow] = useState(false);
   const [chromeCdpConnected, setChromeCdpConnected] = useState(false);
 
@@ -101,19 +110,12 @@ export default function QuickAutoSendModal({
   }, []);
 
   const checkHealth = useCallback(async () => {
-    try {
-      const res = await fetch(`${getWhatsAppServiceBase()}/health`, { cache: "no-store" });
-      if (!res.ok) {
-        setServiceOnline(false);
-        return;
-      }
-      const data = await res.json();
-      setServiceOnline(Boolean(data.ok));
-      setChromeSameWindow(Boolean(data.chrome_same_window));
-      setChromeCdpConnected(Boolean(data.chrome_cdp_connected));
-    } catch {
-      setServiceOnline(false);
-    }
+    const info = await detectWhatsAppEngine();
+    setEngineMode(info.mode);
+    setServiceOnline(info.online);
+    setEngineLabel(info.label);
+    setChromeSameWindow(info.chromeSameWindow);
+    setChromeCdpConnected(info.chromeCdpConnected);
   }, []);
 
   useEffect(() => {
@@ -150,9 +152,8 @@ export default function QuickAutoSendModal({
 
     const poll = async () => {
       try {
-        const res = await fetch(`${getWhatsAppServiceBase()}/status`, { cache: "no-store" });
-        if (!res.ok || !active) return;
-        const data: QuickJobStatus = await res.json();
+        const data: QuickJobStatus | null = await getWhatsAppStatus(engineMode);
+        if (!data || !active) return;
         setJobStatus(data);
 
         if (data.results && data.results.length > 0) {
@@ -176,7 +177,7 @@ export default function QuickAutoSendModal({
       active = false;
       clearInterval(id);
     };
-  }, [isOpen, jobStartedHere, syncNewSentResults, onCompleteRefresh]);
+  }, [isOpen, jobStartedHere, engineMode, syncNewSentResults, onCompleteRefresh]);
 
   const selectedItems = useMemo(
     () => items.filter((c) => c.selected && c.phone),
@@ -221,43 +222,30 @@ export default function QuickAutoSendModal({
     const minDelay = delayPreset === "fast" ? 5 : 8;
     const maxDelay = delayPreset === "fast" ? 10 : 18;
 
-    try {
-      const res = await fetch(`${getWhatsAppServiceBase()}/send`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contacts: selectedItems,
-          template,
-          name_col: "nome",
-          replace_placeholders: true,
-          min_delay: minDelay,
-          max_delay: maxDelay,
-          long_pause_every: 20,
-          limit,
-          job_type: sourceType,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Errore avvio invio automatico.");
-        if (data.service_offline) setServiceOnline(false);
-        return;
-      }
-      wasRunningRef.current = true;
-      setJobStartedHere(true);
-      if (data.status) setJobStatus(data.status);
-    } catch {
-      setErrorMsg("Servizio locale WhatsApp non raggiungibile su 127.0.0.1:5055.");
-      setServiceOnline(false);
+    const result = await startWhatsAppSend(engineMode, {
+      contacts: selectedItems,
+      template,
+      name_col: "nome",
+      replace_placeholders: true,
+      min_delay: minDelay,
+      max_delay: maxDelay,
+      long_pause_every: 20,
+      limit,
+      job_type: sourceType,
+    });
+
+    if (!result.ok) {
+      setErrorMsg(result.error || "Errore avvio invio automatico.");
+      if (result.serviceOffline) setServiceOnline(false);
+      return;
     }
+    wasRunningRef.current = true;
+    setJobStartedHere(true);
+    if (result.status) setJobStatus(result.status);
   };
 
   const handleStop = async () => {
-    try {
-      await fetch(`${getWhatsAppServiceBase()}/stop`, { method: "POST" });
-    } catch {
-      // Ignore
-    }
+    await stopWhatsAppSend(engineMode);
   };
 
   if (!mounted || !isOpen) return null;
@@ -328,24 +316,36 @@ export default function QuickAutoSendModal({
               <div className="flex items-center gap-2">
                 <Wifi size={14} className="text-emerald-600 flex-shrink-0" />
                 <span>
-                  <b>Servizio WhatsApp attivo</b>
-                  {chromeCdpConnected
-                    ? " • Chrome già collegato (nessun popup richiesto)"
+                  <b>{engineLabel || "Motore WhatsApp attivo"}</b>
+                  {engineMode === "extension"
+                    ? " • Zero popup, apre nella stessa finestra di Chrome"
+                    : chromeCdpConnected
+                    ? " • Chrome già collegato"
                     : chromeSameWindow
                     ? " • Stessa finestra Chrome pronta"
-                    : " • Modalità finestra Chrome dedicata"}
+                    : " • Finestra Chrome dedicata"}
                 </span>
               </div>
             ) : serviceOnline === false ? (
-              <div className="flex items-start gap-2">
-                <WifiOff size={15} className="text-amber-600 flex-shrink-0 mt-0.5" />
-                <span>
-                  <b>Servizio locale non avviato.</b> Esegui{" "}
-                  <code className="px-1 py-0.5 bg-amber-100 rounded font-mono normal-case">
-                    npm run whatsapp:service
-                  </code>{" "}
-                  sul PC del desk (oppure usa i singoli pulsanti manuali WhatsApp).
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                <div className="flex items-start gap-2">
+                  <WifiOff size={15} className="text-amber-600 flex-shrink-0 mt-0.5" />
+                  <span>
+                    <b>Estensione Chrome non rilevata su questo PC.</b> Scaricala e caricala 1 sola volta su{" "}
+                    <code className="px-1 py-0.5 bg-amber-100 rounded font-mono normal-case">
+                      chrome://extensions
+                    </code>{" "}
+                    (Modalità sviluppatore → Carica estensione non pacchettizzata).
+                  </span>
+                </div>
+                <a
+                  href="/giornalone-whatsapp-extension.zip"
+                  download
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] whitespace-nowrap"
+                >
+                  <Download size={12} />
+                  Scarica Estensione (.zip)
+                </a>
               </div>
             ) : (
               <span className="flex items-center gap-2">

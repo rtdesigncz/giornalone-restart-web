@@ -36,6 +36,6 @@ export const config = {
      * - file statici Next.js (_next/static, _next/image)
      * - immagini, icone e file statici (.png, .jpg, .svg, .ico, .json, ecc.)
      */
-    "/((?!api|_next/static|_next/image|favicon|manifest|.*\\.(?:png|jpg|jpeg|svg|webp|ico|json|css|js)$).*)",
+    "/((?!api|_next/static|_next/image|favicon|manifest|.*\\.(?:png|jpg|jpeg|svg|webp|ico|json|css|js|zip)$).*)",
   ],
 };

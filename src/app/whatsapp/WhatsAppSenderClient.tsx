@@ -44,8 +44,23 @@ import {
   resetTemplate,
   renderWhatsAppTemplate,
   markSourceRecordSent,
-  getWhatsAppServiceBase,
 } from "@/lib/whatsappTemplates";
+import {
+  SAMPLE_CSV_CONTENT,
+  SAMPLE_CSV_FILENAME,
+  evaluateCsvContactsLocally,
+  parseCsvLocally,
+} from "@/lib/whatsappCsv";
+import {
+  WhatsAppEngineMode,
+  clearWhatsAppSentLog,
+  detectWhatsAppEngine,
+  downloadWhatsAppReport,
+  getWhatsAppSentPhones,
+  getWhatsAppStatus,
+  startWhatsAppSend,
+  stopWhatsAppSend,
+} from "@/lib/whatsappTransport";
 
 type ContactStatus = "valid" | "duplicate" | "invalid" | "already_sent";
 
@@ -158,7 +173,9 @@ export default function WhatsAppSenderClient() {
   const [selectedPassGestioneId, setSelectedPassGestioneId] = useState<string>("");
   const [passOnlyOverdue, setPassOnlyOverdue] = useState<boolean>(true);
 
-  // Local Python service connectivity
+  // Engine connectivity (Chrome Extension priority #1, Python fallback #2)
+  const [engineMode, setEngineMode] = useState<WhatsAppEngineMode>("offline");
+  const [engineLabel, setEngineLabel] = useState<string>("");
   const [serviceOnline, setServiceOnline] = useState<boolean | null>(null);
   const [chromeSameWindow, setChromeSameWindow] = useState<boolean>(false);
   const [chromeCdpConnected, setChromeCdpConnected] = useState<boolean>(false);
@@ -231,22 +248,14 @@ export default function WhatsAppSenderClient() {
   const checkServiceHealth = useCallback(async () => {
     setCheckingService(true);
     try {
-      const res = await fetch(`${getWhatsAppServiceBase()}/health`, { cache: "no-store" });
-      if (!res.ok) {
-        setServiceOnline(false);
-        return false;
-      }
-      const data = await res.json();
-      setServiceOnline(Boolean(data.ok));
-      setChromeSameWindow(Boolean(data.chrome_same_window));
-      setChromeCdpConnected(Boolean(data.chrome_cdp_connected));
-      if (typeof data.sent_log_count === "number") {
-        setSentLogCount(data.sent_log_count);
-      }
-      return Boolean(data.ok);
-    } catch {
-      setServiceOnline(false);
-      return false;
+      const info = await detectWhatsAppEngine();
+      setEngineMode(info.mode);
+      setEngineLabel(info.label);
+      setServiceOnline(info.online);
+      setChromeSameWindow(info.chromeSameWindow);
+      setChromeCdpConnected(info.chromeCdpConnected);
+      setSentLogCount(info.sentLogCount);
+      return info;
     } finally {
       setCheckingService(false);
     }
@@ -281,26 +290,30 @@ export default function WhatsAppSenderClient() {
     [sourceType]
   );
 
-  const fetchJobStatus = useCallback(async () => {
-    try {
-      const res = await fetch(`${getWhatsAppServiceBase()}/status`, { cache: "no-store" });
-      if (!res.ok) return;
-      const data: JobStatus = await res.json();
-      setJobStatus(data);
-      setServiceOnline(true);
-      if (typeof data.chrome_cdp_connected === "boolean") {
-        setChromeCdpConnected(data.chrome_cdp_connected);
+  const fetchJobStatus = useCallback(
+    async (explicitMode?: WhatsAppEngineMode) => {
+      const activeMode = explicitMode || engineMode;
+      if (activeMode === "offline") return;
+      try {
+        const data: JobStatus | null = await getWhatsAppStatus(activeMode);
+        if (!data) return;
+        setJobStatus(data);
+        setServiceOnline(true);
+        if (typeof data.chrome_cdp_connected === "boolean") {
+          setChromeCdpConnected(data.chrome_cdp_connected);
+        }
+        if (typeof data.sent_log_count === "number") {
+          setSentLogCount(data.sent_log_count);
+        }
+        if (data.results && data.results.length > 0) {
+          await syncResultsToSupabase(data.results, data.job_type);
+        }
+      } catch {
+        // Ignore transient poll error
       }
-      if (typeof data.sent_log_count === "number") {
-        setSentLogCount(data.sent_log_count);
-      }
-      if (data.results && data.results.length > 0) {
-        await syncResultsToSupabase(data.results, data.job_type);
-      }
-    } catch {
-      // Ignore transient poll error
-    }
-  }, [syncResultsToSupabase]);
+    },
+    [engineMode, syncResultsToSupabase]
+  );
 
   const loadSupabaseSource = useCallback(
     async (
@@ -412,23 +425,33 @@ export default function WhatsAppSenderClient() {
   // Initial mount: check health + read query params (?source=appointments|medical|pass)
   const initializedRef = useRef(false);
   useEffect(() => {
-    checkServiceHealth().then((online) => {
-      if (online) fetchJobStatus();
+    checkServiceHealth().then((info) => {
+      if (info.online) fetchJobStatus(info.mode);
     });
 
-    if (initializedRef.current) return;
-    initializedRef.current = true;
+    const onExtReady = (event: MessageEvent) => {
+      if (event.source !== window) return;
+      if (event.data?.source === "GIORNALONE_WA_EXT" && event.data?.type === "READY") {
+        checkServiceHealth();
+      }
+    };
+    window.addEventListener("message", onExtReady);
 
-    const urlSource = searchParams?.get("source") as WhatsAppSourceType | null;
-    if (
-      urlSource === "appointments" ||
-      urlSource === "medical" ||
-      urlSource === "pass"
-    ) {
-      const sessionId = searchParams?.get("session") || undefined;
-      const gestioneId = searchParams?.get("gestione") || undefined;
-      switchSourceTab(urlSource, { sessionId, gestioneId });
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      const urlSource = searchParams?.get("source") as WhatsAppSourceType | null;
+      if (
+        urlSource === "appointments" ||
+        urlSource === "medical" ||
+        urlSource === "pass"
+      ) {
+        const sessionId = searchParams?.get("session") || undefined;
+        const gestioneId = searchParams?.get("gestione") || undefined;
+        switchSourceTab(urlSource, { sessionId, gestioneId });
+      }
     }
+
+    return () => window.removeEventListener("message", onExtReady);
   }, [checkServiceHealth, fetchJobStatus, searchParams, switchSourceTab]);
 
   // Poll every 1s while running
@@ -464,25 +487,35 @@ export default function WhatsAppSenderClient() {
     setLoadingCsv(true);
     setCsvError(null);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("default_prefix", defaultPrefix);
-      formData.append("skip_sent", String(skipSent));
-
-      const res = await fetch(`${getWhatsAppServiceBase()}/parse-csv`, {
-        method: "POST",
-        body: formData,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        if (data.service_offline) setServiceOnline(false);
-        setCsvError(data.error || "Errore durante il caricamento del CSV.");
+      const buffer = await file.arrayBuffer();
+      const parsed = parseCsvLocally(buffer, file.name);
+      if (parsed.columns.length === 0) {
+        setCsvError("Il file CSV è vuoto o non contiene intestazioni valide.");
         return;
       }
-      setServiceOnline(true);
-      applyParsePayload(data);
+      const sentPhones = await getWhatsAppSentPhones(engineMode);
+      const evaluated = evaluateCsvContactsLocally(
+        parsed.rows,
+        parsed.phoneCol,
+        parsed.nameCol,
+        defaultPrefix,
+        sentPhones,
+        skipSent
+      );
+      applyParsePayload({
+        filename: parsed.filename,
+        delimiter: parsed.delimiter,
+        encoding: parsed.encoding,
+        row_count: parsed.rowCount,
+        columns: parsed.columns,
+        phone_col: parsed.phoneCol,
+        name_col: parsed.nameCol,
+        sent_log_count: sentPhones.size,
+        contacts: evaluated.contacts,
+        counts: evaluated.counts,
+      });
     } catch {
-      setCsvError("Impossibile contattare il servizio locale WhatsApp.");
+      setCsvError("Errore durante la lettura del file CSV.");
     } finally {
       setLoadingCsv(false);
     }
@@ -492,25 +525,31 @@ export default function WhatsAppSenderClient() {
     setLoadingCsv(true);
     setCsvError(null);
     try {
-      const res = await fetch(`${getWhatsAppServiceBase()}/parse-csv`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sample: true,
-          default_prefix: defaultPrefix,
-          skip_sent: skipSent,
-        }),
+      const encoded = new TextEncoder().encode(SAMPLE_CSV_CONTENT);
+      const parsed = parseCsvLocally(encoded.buffer, SAMPLE_CSV_FILENAME);
+      const sentPhones = await getWhatsAppSentPhones(engineMode);
+      const evaluated = evaluateCsvContactsLocally(
+        parsed.rows,
+        parsed.phoneCol,
+        parsed.nameCol,
+        defaultPrefix,
+        sentPhones,
+        skipSent
+      );
+      applyParsePayload({
+        filename: parsed.filename,
+        delimiter: parsed.delimiter,
+        encoding: parsed.encoding,
+        row_count: parsed.rowCount,
+        columns: parsed.columns,
+        phone_col: parsed.phoneCol,
+        name_col: parsed.nameCol,
+        sent_log_count: sentPhones.size,
+        contacts: evaluated.contacts,
+        counts: evaluated.counts,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        if (data.service_offline) setServiceOnline(false);
-        setCsvError(data.error || "Errore durante il caricamento del CSV di esempio.");
-        return;
-      }
-      setServiceOnline(true);
-      applyParsePayload(data);
     } catch {
-      setCsvError("Impossibile contattare il servizio locale WhatsApp.");
+      setCsvError("Errore durante il caricamento del CSV di esempio.");
     } finally {
       setLoadingCsv(false);
     }
@@ -525,33 +564,21 @@ export default function WhatsAppSenderClient() {
       rowsToUse: Record<string, string>[]
     ) => {
       if (rowsToUse.length === 0) return;
-      try {
-        const res = await fetch(`${getWhatsAppServiceBase()}/remap`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            rows: rowsToUse,
-            phone_col: nextPhoneCol || null,
-            name_col: nextNameCol || null,
-            default_prefix: nextPrefix,
-            skip_sent: nextSkipSent,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) return;
-        setContacts(data.contacts || []);
-        setCounts(
-          data.counts || { total: 0, valid: 0, duplicate: 0, invalid: 0, already_sent: 0 }
-        );
-        if (typeof data.sent_log_count === "number") {
-          setSentLogCount(data.sent_log_count);
-        }
-        setPreviewIndex(0);
-      } catch {
-        // Ignore transient remap errors
-      }
+      const sentPhones = await getWhatsAppSentPhones(engineMode);
+      const evaluated = evaluateCsvContactsLocally(
+        rowsToUse,
+        nextPhoneCol,
+        nextNameCol,
+        nextPrefix,
+        sentPhones,
+        nextSkipSent
+      );
+      setContacts(evaluated.contacts);
+      setCounts(evaluated.counts);
+      setSentLogCount(sentPhones.size);
+      setPreviewIndex(0);
     },
-    []
+    [engineMode]
   );
 
   const handlePhoneColChange = (val: string) => {
@@ -588,21 +615,17 @@ export default function WhatsAppSenderClient() {
   const handleClearLog = async () => {
     if (
       !window.confirm(
-        "Vuoi azzerare completamente lo storico invii CSV (invii_log.csv)? I numeri già inviati da CSV torneranno selezionabili."
+        "Vuoi azzerare completamente lo storico invii CSV? I numeri già inviati da CSV torneranno selezionabili."
       )
     ) {
       return;
     }
-    try {
-      const res = await fetch(`${getWhatsAppServiceBase()}/log/clear`, { method: "POST" });
-      if (res.ok) {
-        setSentLogCount(0);
-        if (sourceType === "csv" && rawRows.length > 0) {
-          remapContacts(phoneCol, nameCol, defaultPrefix, skipSent, rawRows);
-        }
+    const ok = await clearWhatsAppSentLog(engineMode);
+    if (ok) {
+      setSentLogCount(0);
+      if (sourceType === "csv" && rawRows.length > 0) {
+        remapContacts(phoneCol, nameCol, defaultPrefix, skipSent, rawRows);
       }
-    } catch {
-      // Ignore
     }
   };
 
@@ -727,51 +750,38 @@ export default function WhatsAppSenderClient() {
     syncedIdsRef.current = new Set();
     setSyncedDbCount(0);
 
-    try {
-      const res = await fetch(`${getWhatsAppServiceBase()}/send`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contacts: selectedContacts,
-          template: messageTemplate,
-          name_col: nameCol || "nome",
-          replace_placeholders: replacePlaceholders,
-          min_delay: minDelay,
-          max_delay: maxDelay,
-          long_pause_every: longPauseEvery,
-          limit,
-          job_type: sourceType,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setActionError(data.error || "Errore durante l'avvio dell'invio.");
-        if (data.service_offline) setServiceOnline(false);
-        return;
-      }
-      if (data.status) {
-        setJobStatus((prev) => ({ ...prev, ...data.status, is_running: true }));
-      }
-      fetchJobStatus();
-    } catch {
-      setActionError("Impossibile avviare il servizio locale WhatsApp.");
+    const result = await startWhatsAppSend(engineMode, {
+      contacts: selectedContacts,
+      template: messageTemplate,
+      name_col: nameCol || "nome",
+      replace_placeholders: replacePlaceholders,
+      min_delay: minDelay,
+      max_delay: maxDelay,
+      long_pause_every: longPauseEvery,
+      limit,
+      job_type: sourceType,
+    });
+
+    if (!result.ok) {
+      setActionError(result.error || "Errore durante l'avvio dell'invio.");
+      if (result.serviceOffline) setServiceOnline(false);
+      return;
     }
+    if (result.status) {
+      setJobStatus((prev) => ({ ...prev, ...result.status, is_running: true }));
+    }
+    fetchJobStatus();
   };
 
   const handleStopSend = async () => {
-    try {
-      const res = await fetch(`${getWhatsAppServiceBase()}/stop`, { method: "POST" });
-      const data = await res.json();
-      if (res.ok && data.status) {
-        setJobStatus((prev) => ({ ...prev, ...data.status }));
-      }
-    } catch {
-      // Ignore
+    const status = await stopWhatsAppSend(engineMode);
+    if (status) {
+      setJobStatus((prev) => ({ ...prev, ...status }));
     }
   };
 
   const handleDownloadReport = () => {
-    window.location.href = `${getWhatsAppServiceBase()}/report`;
+    downloadWhatsAppReport(engineMode, jobStatus.results);
   };
 
   const processedCount =
@@ -808,7 +818,7 @@ export default function WhatsAppSenderClient() {
           </div>
         </div>
 
-        {/* Local Python Service Status Pill */}
+        {/* Engine Status Pill */}
         <div className="flex items-center gap-2">
           <div
             className={cn(
@@ -816,24 +826,24 @@ export default function WhatsAppSenderClient() {
               serviceOnline === true
                 ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                 : serviceOnline === false
-                ? "bg-rose-50 text-rose-700 border-rose-200"
+                ? "bg-amber-50 text-amber-800 border-amber-200"
                 : "bg-slate-50 text-slate-500 border-slate-200"
             )}
           >
             {serviceOnline === true ? (
               <>
                 <Wifi size={14} className="text-emerald-600" />
-                <span>Servizio locale attivo (127.0.0.1:5055)</span>
+                <span>{engineLabel || "Motore WhatsApp attivo"}</span>
               </>
             ) : serviceOnline === false ? (
               <>
-                <WifiOff size={14} className="text-rose-600" />
-                <span>Servizio locale offline</span>
+                <WifiOff size={14} className="text-amber-600" />
+                <span>Estensione Chrome non installata</span>
               </>
             ) : (
               <>
                 <RefreshCw size={14} className="animate-spin" />
-                <span>Verifica servizio...</span>
+                <span>Verifica estensione...</span>
               </>
             )}
           </div>
@@ -842,43 +852,61 @@ export default function WhatsAppSenderClient() {
             onClick={checkServiceHealth}
             disabled={checkingService}
             className="btn btn-outline py-2 px-3 text-xs"
-            title="Ricontrolla stato servizio locale"
+            title="Ricontrolla estensione Chrome"
           >
             <RefreshCw size={14} className={cn(checkingService && "animate-spin")} />
           </button>
         </div>
       </div>
 
-      {/* Offline warning banner */}
+      {/* Extension install helper banner (shown when neither extension nor python fallback is active) */}
       {serviceOnline === false && (
-        <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="p-4 md:p-5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <AlertTriangle size={20} className="text-amber-600 flex-shrink-0 mt-0.5" />
-            <div className="text-sm">
+            <div className="text-xs md:text-sm space-y-1">
               <p className="font-bold">
-                Il servizio locale Python (Flask + Playwright) non risulta avviato.
+                Installa l&apos;Estensione Chrome del Giornalone (1 sola volta su questo computer — zero terminale!)
               </p>
-              <p className="text-amber-800 mt-0.5">
-                Apri un terminale nella cartella del progetto ed esegui{" "}
-                <code className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 font-mono text-xs normal-case">
-                  npm run whatsapp:service
-                </code>{" "}
-                e poi clicca su aggiorna.
-              </p>
+              <ol className="list-decimal list-inside text-amber-900 space-y-0.5 text-xs">
+                <li>
+                  Clicca su <b>Scarica Estensione (.zip)</b> qui a destra ed estrai la cartella.
+                </li>
+                <li>
+                  Apri{" "}
+                  <code className="px-1.5 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px] normal-case select-all">
+                    chrome://extensions
+                  </code>{" "}
+                  su Google Chrome e attiva <b>Modalità sviluppatore</b> in alto a destra.
+                </li>
+                <li>
+                  Clicca <b>Carica estensione non pacchettizzata</b>, seleziona la cartella estratta e ricarica questa pagina.
+                </li>
+              </ol>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={checkServiceHealth}
-            className="btn bg-amber-600 text-white hover:bg-amber-700 text-xs whitespace-nowrap"
-          >
-            Riprova connessione
-          </button>
+          <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+            <a
+              href="/giornalone-whatsapp-extension.zip"
+              download
+              className="btn bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1.5 whitespace-nowrap shadow-sm"
+            >
+              <Download size={14} />
+              Scarica Estensione (.zip)
+            </a>
+            <button
+              type="button"
+              onClick={checkServiceHealth}
+              className="btn btn-outline text-xs whitespace-nowrap"
+            >
+              Ricontrolla
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Chrome same-window connection helper */}
-      {serviceOnline === true && (
+      {/* Chrome same-window connection helper (only shown when using Python fallback) */}
+      {serviceOnline === true && engineMode === "python" && (
         <div
           className={cn(
             "p-3.5 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs",
