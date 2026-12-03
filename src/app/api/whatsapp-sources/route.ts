@@ -278,6 +278,14 @@ export async function GET(req: NextRequest) {
           return true;
         });
 
+        const alreadySentPhones = new Set<string>();
+        for (const item of eligible) {
+          if (item.whatsapp_sent_date) {
+            const { phone } = normalizeWhatsAppPhone((item.cliente_telefono || "").trim(), "39");
+            if (phone) alreadySentPhones.add(phone);
+          }
+        }
+
         const seenPhones = new Set<string>();
         contacts = eligible.map((item: any, idx: number) => {
           const rawPhone = (item.cliente_telefono || "").trim();
@@ -299,6 +307,11 @@ export async function GET(req: NextRequest) {
             seenPhones.add(phone);
             status = "already_sent";
             reason = `Sollecito inviato il ${formatItalianDayMonth(item.whatsapp_sent_date)}`;
+            selected = false;
+          } else if (alreadySentPhones.has(phone)) {
+            seenPhones.add(phone);
+            status = "already_sent";
+            reason = "Numero già sollecitato in questa gestione";
             selected = false;
           } else if (seenPhones.has(phone)) {
             status = "duplicate";

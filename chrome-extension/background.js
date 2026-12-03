@@ -1,6 +1,61 @@
 // Giornalone Restart - WhatsApp Web Automation Service Worker (MV3)
 
 const SENT_LOG_STORAGE_KEY = "giornalone_wa_ext_sent_log_v1";
+const SYNCED_IDS_STORAGE_KEY = "giornalone_wa_ext_synced_ids_v1";
+
+function inferSourceTypeFromEntry(entry) {
+  if (entry.source_type && entry.source_type !== "csv") return entry.source_type;
+  const msg = String(entry.message || "").toLowerCase();
+  if (msg.includes("certificato medico")) return "medical";
+  if (msg.includes("affidato un pass") || msg.includes("pass da donare")) return "pass";
+  if (msg.includes("ricordiamo l'appuntamento")) return "appointments";
+  return "";
+}
+
+async function getSyncedIdsSet() {
+  try {
+    const res = await chrome.storage.local.get(SYNCED_IDS_STORAGE_KEY);
+    return new Set(Array.isArray(res[SYNCED_IDS_STORAGE_KEY]) ? res[SYNCED_IDS_STORAGE_KEY] : []);
+  } catch {
+    return new Set();
+  }
+}
+
+async function addSyncedIds(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) return;
+  try {
+    const set = await getSyncedIdsSet();
+    for (const id of ids) {
+      if (id) set.add(String(id));
+    }
+    const arr = Array.from(set).slice(-5000);
+    await chrome.storage.local.set({ [SYNCED_IDS_STORAGE_KEY]: arr });
+  } catch (_) {}
+}
+
+/** Push a single confirmed SENT record immediately to the Giornalone tab even while it is in background */
+async function pushSyncToOriginTab(originTabId, item) {
+  if (!originTabId || !item || !item.source_id || !item.source_type || item.source_type === "csv") {
+    return false;
+  }
+  return new Promise((resolve) => {
+    try {
+      chrome.tabs.sendMessage(
+        originTabId,
+        { type: "SYNC_SENT_RECORDS", items: [item] },
+        (resp) => {
+          if (chrome.runtime.lastError || !resp || !resp.ok) {
+            resolve(false);
+            return;
+          }
+          addSyncedIds([item.source_id]).then(() => resolve(true));
+        }
+      );
+    } catch {
+      resolve(false);
+    }
+  });
+}
 
 function createInitialState() {
   return {
@@ -529,7 +584,10 @@ async function runSendJob(config, originWindowId, originTabId) {
         message: renderedMsg,
         error: outcomeError,
       };
-      if (sourceId) resultItem.source_id = sourceId;
+      if (sourceId) {
+        resultItem.source_id = sourceId;
+        resultItem.source_type = jobState.job_type || "csv";
+      }
 
       jobState.results.push(resultItem);
       jobState.has_report = true;
@@ -538,6 +596,14 @@ async function runSendJob(config, originWindowId, originTabId) {
       if (outcomeStatus === "SENT") {
         jobState.sent += 1;
         sentSinceStart += 1;
+        // Immediately mark as sent in Supabase via Giornalone tab (works even while tab is backgrounded!)
+        if (sourceId && jobState.job_type && jobState.job_type !== "csv") {
+          await pushSyncToOriginTab(originTabId, {
+            source_type: jobState.job_type,
+            source_id: sourceId,
+            timestamp: resultItem.timestamp,
+          });
+        }
       } else if (outcomeStatus === "INVALID_NUMBER") {
         jobState.invalid_number += 1;
       } else {
@@ -688,13 +754,52 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (action === "GET_LOG") {
     getSentLog().then((entries) => {
+      const sentEntries = entries.filter((e) => e.status === "SENT");
       const sentPhones = Array.from(
-        new Set(entries.filter((e) => e.status === "SENT" && e.phone).map((e) => e.phone))
+        new Set(sentEntries.filter((e) => e.phone).map((e) => e.phone))
+      );
+      const sentSourceIds = Array.from(
+        new Set(sentEntries.filter((e) => e.source_id).map((e) => String(e.source_id)))
       );
       sendResponse({
         ok: true,
-        data: { sent_phones: sentPhones, sent_count: sentPhones.length, entries: entries.slice(-100) },
+        data: {
+          sent_phones: sentPhones,
+          sent_source_ids: sentSourceIds,
+          sent_count: sentPhones.length,
+          entries: entries.slice(-200),
+        },
       });
+    });
+    return true;
+  }
+
+  if (action === "GET_UNSYNCED_RECORDS") {
+    Promise.all([getSentLog(), getSyncedIdsSet()]).then(([entries, syncedSet]) => {
+      const seen = new Set();
+      const unsynced = [];
+      for (const e of entries) {
+        if (e.status !== "SENT" || !e.source_id) continue;
+        const sid = String(e.source_id);
+        if (syncedSet.has(sid) || seen.has(sid)) continue;
+        const st = inferSourceTypeFromEntry(e);
+        if (!st) continue;
+        seen.add(sid);
+        unsynced.push({
+          source_type: st,
+          source_id: sid,
+          timestamp: e.timestamp || nowIsoLocal(),
+        });
+      }
+      sendResponse({ ok: true, data: { items: unsynced } });
+    });
+    return true;
+  }
+
+  if (action === "ACK_SYNCED_RECORDS") {
+    const ids = payload && Array.isArray(payload.source_ids) ? payload.source_ids : [];
+    addSyncedIds(ids).then(() => {
+      sendResponse({ ok: true, data: { acked: ids.length } });
     });
     return true;
   }

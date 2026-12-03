@@ -825,9 +825,33 @@ Che ne pensi? Facci sapere, grazie di cuore!`;
     };
 
     const passAutoContacts = useMemo<WhatsAppContactItem[]>(() => {
-        const physicalUnactivated = passItems.filter(
-            (i) => (!i.source_type || i.source_type === "pass") && !i.is_lead && !i.data_attivazione
-        );
+        // Consider ONLY physical unactivated passes eligible for reminder (>= 3 days old OR already reminded)
+        // Sorted chronologically OLDEST first so older passes are reminded before newer ones.
+        const physicalUnactivated = passItems
+            .filter((i) => {
+                if ((i.source_type && i.source_type !== "pass") || i.is_lead || i.data_attivazione) {
+                    return false;
+                }
+                if (i.whatsapp_sent_date) return true;
+                const diffDays = getDaysDiffFromToday(i.data_consegna);
+                return diffDays !== null && diffDays >= 3;
+            })
+            .sort((a, b) => {
+                const da = a.data_consegna || "";
+                const db = b.data_consegna || "";
+                if (da !== db) return da < db ? -1 : 1;
+                return (a.cliente_cognome || "").localeCompare(b.cliente_cognome || "");
+            });
+
+        // Pre-populate phones that were already reminded in this gestione so duplicate rows never get sent twice
+        const alreadySentPhones = new Set<string>();
+        for (const item of physicalUnactivated) {
+            if (item.whatsapp_sent_date) {
+                const { phone } = normalizeWhatsAppPhone((item.cliente_telefono || "").trim(), "39");
+                if (phone) alreadySentPhones.add(phone);
+            }
+        }
+
         const seen = new Set<string>();
         return physicalUnactivated.map((item, idx) => {
             const rawPhone = (item.cliente_telefono || "").trim();
@@ -848,6 +872,10 @@ Che ne pensi? Facci sapere, grazie di cuore!`;
                 seen.add(phone);
                 status = "already_sent";
                 reason = `Sollecito già inviato il ${formatItalianDayMonth(item.whatsapp_sent_date)}`;
+            } else if (alreadySentPhones.has(phone)) {
+                seen.add(phone);
+                status = "already_sent";
+                reason = "Numero già sollecitato in questa gestione";
             } else if (seen.has(phone)) {
                 status = "duplicate";
                 reason = "Cliente già presente";
@@ -874,6 +902,32 @@ Che ne pensi? Facci sapere, grazie di cuore!`;
             };
         });
     }, [passItems]);
+
+    // Auto-refresh local state when the Chrome extension reconciles any unsynced pass reminders in the background
+    useEffect(() => {
+        const onExtSync = (event: MessageEvent) => {
+            if (event.source !== window) return;
+            if (event.data?.source === "GIORNALONE_WA_EXT" && event.data?.type === "RECORDS_SYNCED") {
+                const synced = (Array.isArray(event.data.items) ? event.data.items : []).filter(
+                    (it: any) => it?.source_type === "pass" && it?.source_id
+                );
+                if (synced.length === 0) return;
+                const mapById = new Map<string, string>();
+                synced.forEach((it: any) =>
+                    mapById.set(String(it.source_id), it.timestamp || new Date().toISOString())
+                );
+                setPassItems((prev) =>
+                    prev.map((p) =>
+                        mapById.has(p.id) && !p.whatsapp_sent_date
+                            ? { ...p, whatsapp_sent_date: mapById.get(p.id) }
+                            : p
+                    )
+                );
+            }
+        };
+        window.addEventListener("message", onExtSync);
+        return () => window.removeEventListener("message", onExtSync);
+    }, []);
 
     const passAutoReadyCount = passAutoContacts.filter((c) => c.selected).length;
 

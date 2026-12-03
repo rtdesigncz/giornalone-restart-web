@@ -216,6 +216,19 @@ export async function getWhatsAppSentPhones(mode: WhatsAppEngineMode): Promise<S
   return local;
 }
 
+export async function getWhatsAppSentSourceIds(mode: WhatsAppEngineMode): Promise<Set<string>> {
+  const ids = new Set<string>();
+  if (mode === "extension") {
+    const res = await callExtensionBridge("GET_LOG", undefined, 2000);
+    if (res.ok && Array.isArray(res.data?.sent_source_ids)) {
+      res.data.sent_source_ids.forEach((id: string) => {
+        if (id) ids.add(String(id));
+      });
+    }
+  }
+  return ids;
+}
+
 export async function clearWhatsAppSentLog(mode: WhatsAppEngineMode): Promise<boolean> {
   clearBrowserSentPhones();
   if (mode === "extension") {

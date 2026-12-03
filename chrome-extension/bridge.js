@@ -2,7 +2,68 @@
 (function () {
   const PAGE_SOURCE = "GIORNALONE_WA_PAGE";
   const EXT_SOURCE = "GIORNALONE_WA_EXT";
-  const EXT_VERSION = chrome.runtime.getManifest().version || "1.0.0";
+  const EXT_VERSION = chrome.runtime.getManifest().version || "1.1.0";
+
+  async function syncRecordsToServer(items) {
+    if (!Array.isArray(items) || items.length === 0) return { ok: true, updated: 0 };
+    try {
+      const res = await fetch("/api/whatsapp-mark-sent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+      if (!res.ok) return { ok: false, updated: 0 };
+      const data = await res.json().catch(() => ({}));
+      return { ok: true, updated: Number(data.updated || 0) };
+    } catch {
+      return { ok: false, updated: 0 };
+    }
+  }
+
+  // Receive instant sync pushes from background.js even when this tab is in the background!
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || msg.type !== "SYNC_SENT_RECORDS") return false;
+    syncRecordsToServer(msg.items).then((result) => {
+      if (result.ok) {
+        window.postMessage(
+          {
+            source: EXT_SOURCE,
+            type: "RECORDS_SYNCED",
+            items: msg.items,
+            updated: result.updated,
+          },
+          window.location.origin
+        );
+      }
+      sendResponse(result);
+    });
+    return true;
+  });
+
+  // Auto-reconcile any pending/unsynced SENT records stored in extension storage when Giornalone loads
+  function reconcileUnsyncedOnLoad() {
+    try {
+      chrome.runtime.sendMessage({ action: "GET_UNSYNCED_RECORDS" }, async (res) => {
+        if (chrome.runtime.lastError || !res || !res.ok) return;
+        const items = res.data && Array.isArray(res.data.items) ? res.data.items : [];
+        if (items.length === 0) return;
+        const syncRes = await syncRecordsToServer(items);
+        if (syncRes.ok) {
+          const syncedIds = items.map((i) => i.source_id).filter(Boolean);
+          chrome.runtime.sendMessage({ action: "ACK_SYNCED_RECORDS", payload: { source_ids: syncedIds } });
+          window.postMessage(
+            {
+              source: EXT_SOURCE,
+              type: "RECORDS_SYNCED",
+              items,
+              updated: syncRes.updated,
+            },
+            window.location.origin
+          );
+        }
+      });
+    } catch (_) {}
+  }
 
   // Announce extension presence to the page immediately and on DOMContentLoaded
   function announceReady() {
@@ -18,7 +79,16 @@
 
   announceReady();
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", announceReady, { once: true });
+    document.addEventListener(
+      "DOMContentLoaded",
+      () => {
+        announceReady();
+        reconcileUnsyncedOnLoad();
+      },
+      { once: true }
+    );
+  } else {
+    reconcileUnsyncedOnLoad();
   }
 
   window.addEventListener("message", (event) => {

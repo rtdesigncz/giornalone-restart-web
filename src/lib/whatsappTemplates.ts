@@ -226,13 +226,29 @@ export function toTitleCaseFirst(raw?: string | null): string {
 }
 
 /**
- * Mark a specific Supabase record as WhatsApp-sent ONLY after Playwright confirms SENT.
+ * Mark a specific Supabase record as WhatsApp-sent ONLY after confirmed SENT.
  */
 export async function markSourceRecordSent(
   sourceType: WhatsAppSourceType,
-  sourceId: string
+  sourceId: string,
+  timestamp?: string
 ): Promise<boolean> {
   if (!sourceId || sourceType === "csv") return false;
+
+  try {
+    const res = await fetch("/api/whatsapp-mark-sent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_type: sourceType,
+        source_id: sourceId,
+        timestamp: timestamp || new Date().toISOString(),
+      }),
+    });
+    if (res.ok) return true;
+  } catch (err) {
+    console.error("markSourceRecordSent API failed, trying fallback:", err);
+  }
 
   try {
     if (sourceType === "appointments") {
@@ -255,12 +271,30 @@ export async function markSourceRecordSent(
       const res = await fetch(`/api/pass/items?id=${encodeURIComponent(sourceId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ whatsapp_sent_date: new Date().toISOString() }),
+        body: JSON.stringify({ whatsapp_sent_date: timestamp || new Date().toISOString() }),
       });
       return res.ok;
     }
   } catch (err) {
-    console.error("markSourceRecordSent failed:", err);
+    console.error("markSourceRecordSent fallback failed:", err);
   }
   return false;
+}
+
+export async function markSourceRecordsBatchSent(
+  items: Array<{ source_type: string; source_id: string; timestamp?: string }>
+): Promise<number> {
+  if (!items || items.length === 0) return 0;
+  try {
+    const res = await fetch("/api/whatsapp-mark-sent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+    });
+    if (!res.ok) return 0;
+    const data = await res.json();
+    return Number(data.updated || 0);
+  } catch {
+    return 0;
+  }
 }

@@ -38,6 +38,7 @@ import {
 import {
   WhatsAppEngineMode,
   detectWhatsAppEngine,
+  getWhatsAppSentSourceIds,
   getWhatsAppStatus,
   startWhatsAppSend,
   stopWhatsAppSend,
@@ -104,6 +105,7 @@ export default function QuickAutoSendModal({
   const [jobStatus, setJobStatus] = useState<QuickJobStatus | null>(null);
   const syncedIdsRef = useRef<Set<string>>(new Set());
   const wasRunningRef = useRef(false);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
     setMounted(true);
@@ -116,10 +118,19 @@ export default function QuickAutoSendModal({
     setEngineLabel(info.label);
     setChromeSameWindow(info.chromeSameWindow);
     setChromeCdpConnected(info.chromeCdpConnected);
+    return info;
   }, []);
 
+  // CRITICAL: Initialize modal ONLY when transitioning from closed -> open!
+  // Never reset when `initialContacts` updates mid-send after `onRecordSynced` updates parent state.
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
     setItems(initialContacts);
     setTemplate(loadSavedTemplate(sourceType));
     setErrorMsg(null);
@@ -127,8 +138,50 @@ export default function QuickAutoSendModal({
     setJobStatus(null);
     syncedIdsRef.current = new Set();
     wasRunningRef.current = false;
-    checkHealth();
+
+    checkHealth().then(async (info) => {
+      if (!info.online) return;
+
+      // Cross-check extension local sent log so any previously sent source_id is NEVER sent twice
+      const extSentIds = await getWhatsAppSentSourceIds(info.mode);
+      if (extSentIds.size > 0) {
+        setItems((prev) =>
+          prev.map((c) =>
+            c.source_id && extSentIds.has(c.source_id) && c.status !== "already_sent"
+              ? { ...c, status: "already_sent", reason: "Già inviato (log estensione)", selected: false }
+              : c
+          )
+        );
+      }
+
+      // If a job is already running in the extension/service, attach to its live progress
+      const existing = await getWhatsAppStatus(info.mode);
+      if (existing && existing.is_running) {
+        wasRunningRef.current = true;
+        setJobStartedHere(true);
+        setJobStatus(existing);
+      }
+    });
   }, [isOpen, initialContacts, sourceType, checkHealth]);
+
+  // Listen to real-time sync confirmations pushed by bridge.js
+  useEffect(() => {
+    if (!isOpen) return;
+    const onMsg = (event: MessageEvent) => {
+      if (event.source !== window) return;
+      if (event.data?.source === "GIORNALONE_WA_EXT" && event.data?.type === "RECORDS_SYNCED") {
+        const syncedItems = Array.isArray(event.data.items) ? event.data.items : [];
+        for (const it of syncedItems) {
+          if (it?.source_id) {
+            syncedIdsRef.current.add(String(it.source_id));
+            if (onRecordSynced) onRecordSynced(String(it.source_id));
+          }
+        }
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [isOpen, onRecordSynced]);
 
   const syncNewSentResults = useCallback(
     async (results: QuickJobStatus["results"]) => {
