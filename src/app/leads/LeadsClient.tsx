@@ -13,7 +13,7 @@ import {
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/dateUtils";
 import EntryDrawer from "@/components/agenda/EntryDrawer";
-import ImportCsvModal from "@/app/consulenze/ImportCsvModal";
+import ImportFacebookLeadsModal from "./ImportFacebookLeadsModal";
 import LeadsReportModal from "./LeadsReportModal";
 import ClientTimelineDrawer from "@/components/ui/ClientTimelineDrawer";
 import { PieChart } from "lucide-react";
@@ -1390,10 +1390,12 @@ export default function LeadsClient() {
                 </ActionModal>
             )}
 
-            {/* MODAL IMPORT CSV */}
+            {/* MODAL IMPORT CSV FACEBOOK */}
             {showImport && (
-                <ImportCsvModal
+                <ImportFacebookLeadsModal
                     gestioneId={gestioneId}
+                    gestioneNome={currGestioneNome}
+                    existingPhones={items.map((x) => x.telefono || "").filter(Boolean)}
                     onClose={() => setShowImport(false)}
                     onImported={(summary) => {
                         setShowImport(false);
