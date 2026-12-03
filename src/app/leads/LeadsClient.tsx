@@ -8,7 +8,8 @@ import {
     Search, Filter, Plus, ChevronDown,
     Users, CheckCircle2, AlertCircle,
     Clock, AlertTriangle, Phone, Calendar, FileText,
-    MoreHorizontal, ArrowRight, XCircle, Headphones, Sparkles, UserPlus, Target
+    MoreHorizontal, ArrowRight, XCircle, Headphones, Sparkles, UserPlus, Target,
+    Ticket, Ban, ThumbsUp
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/dateUtils";
@@ -18,6 +19,17 @@ import LeadsReportModal from "./LeadsReportModal";
 import ClientTimelineDrawer from "@/components/ui/ClientTimelineDrawer";
 import { PieChart } from "lucide-react";
 import CustomSelect from "@/components/ui/CustomSelect";
+import {
+    LeadEsito,
+    LeadMeta,
+    LeadValidita,
+    MotivoNonValido,
+    MOTIVI_NON_VALIDO,
+    getLeadEsito,
+    getLeadValidita,
+    getMotivoNonValido,
+    getMotivoNonValidoLabel,
+} from "@/lib/leadQualification";
 
 type Gestione = { id: string; nome: string; descrizione?: string | null; csv_mapping_default?: any };
 
@@ -42,13 +54,12 @@ type Item = {
 
     note: string | null;
     entry_id?: string | null;
+    meta?: LeadMeta | null;
 
     _isDraft?: boolean;
     _editing?: boolean;
     _backup?: Partial<Item>;
 };
-
-const ESITI = ["ISCRIZIONE", "IN ATTESA", "NEGATIVO"] as const;
 
 export const MOTIVI_NEGATIVO = [
     { value: "INSODDISFATTO", label: "Prezzo / Non convinto" },
@@ -65,7 +76,7 @@ const cleanName = (s: string | null) => {
 };
 
 // --- UI COMPONENTS ---
-const StatusBadge = ({ label, color, className }: { label: string, color: "emerald" | "amber" | "red" | "slate" | "blue" | "cyan", className?: string }) => {
+const StatusBadge = ({ label, color, className }: { label: string, color: "emerald" | "amber" | "red" | "slate" | "blue" | "cyan" | "violet", className?: string }) => {
     const colors = {
         emerald: "bg-emerald-100 text-emerald-700 border-emerald-200",
         amber: "bg-amber-100 text-amber-700 border-amber-200",
@@ -73,6 +84,7 @@ const StatusBadge = ({ label, color, className }: { label: string, color: "emera
         slate: "bg-slate-100 text-slate-600 border-slate-200",
         blue: "bg-blue-100 text-blue-700 border-blue-200",
         cyan: "bg-cyan-100 text-cyan-700 border-cyan-200",
+        violet: "bg-violet-100 text-violet-700 border-violet-200",
     };
     return (
         <span className={cn(`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide border ${colors[color]}`, className)}>
@@ -159,12 +171,14 @@ export default function LeadsClient() {
     const [err, setErr] = useState("");
 
     const [q, setQ] = useState("");
+    const [fValidita, setFValidita] = useState<"" | "VALIDO" | "NON_VALIDO" | "DA_QUALIFICARE">("");
+    const [fMotivoNonValido, setFMotivoNonValido] = useState<"" | MotivoNonValido>("");
     const [fContattati, setFContattati] = useState(false);
     const [fDaContattare, setFDaContattare] = useState(false);
     const [fAppDaFissare, setFAppDaFissare] = useState(false);
     const [fAppDaFare, setFAppDaFare] = useState(false);
     const [fConsFatte, setFConsFatte] = useState(false);
-    const [fEsiti, setFEsiti] = useState<string[]>([]);
+    const [fEsiti, setFEsiti] = useState<LeadEsito[]>([]);
     const [fAbb, setFAbb] = useState<string[]>([]);
     const [fMotiviNegativo, setFMotiviNegativo] = useState<string[]>([]);
 
@@ -195,16 +209,25 @@ export default function LeadsClient() {
     const [tempDate, setTempDate] = useState("");
     const [addToAgenda, setAddToAgenda] = useState(true);
     const [pendingAgendaUpdate, setPendingAgendaUpdate] = useState<{ item: Item, date: string } | null>(null);
-    const [tempEsito, setTempEsito] = useState<Item["esito"]>(null);
+    const [tempEsito, setTempEsito] = useState<LeadEsito | null>(null);
     const [tempNuovoAbb, setTempNuovoAbb] = useState("");
-    const [tempDataRisp, setTempDataRisp] = useState("");
     const [tempMotivoNegativo, setTempMotivoNegativo] = useState("");
     const [tempNote, setTempNote] = useState("");
     const [showNegativiKpi, setShowNegativiKpi] = useState(false);
 
     const resetFiltri = () => {
-        setQ(""); setFContattati(false); setFDaContattare(false); setFAppDaFissare(false); setFAppDaFare(false);
-        setFConsFatte(false); setFEsiti([]); setFAbb([]); setFMotiviNegativo([]); setShowNegativiKpi(false);
+        setQ("");
+        setFValidita("");
+        setFMotivoNonValido("");
+        setFContattati(false);
+        setFDaContattare(false);
+        setFAppDaFissare(false);
+        setFAppDaFare(false);
+        setFConsFatte(false);
+        setFEsiti([]);
+        setFAbb([]);
+        setFMotiviNegativo([]);
+        setShowNegativiKpi(false);
     };
 
     // Load list of gestioni / lead lists
@@ -283,6 +306,10 @@ export default function LeadsClient() {
     const rows = useMemo(() => {
         const query = q.trim().toLowerCase();
         return items.filter((r) => {
+            const validita = getLeadValidita(r);
+            const motivoNonValido = getMotivoNonValido(r);
+            const effEsito = getLeadEsito(r);
+
             if (query) {
                 const fullName = `${r.cognome ?? ""} ${r.nome ?? ""}`.toLowerCase();
                 const invName = `${r.nome ?? ""} ${r.cognome ?? ""}`.toLowerCase();
@@ -290,21 +317,26 @@ export default function LeadsClient() {
                 const matches = fullName.includes(query) || invName.includes(query) || tel.includes(query);
                 if (!matches) return false;
             }
-            if (fDaContattare && r.contattato) return false;
-            if (fContattati && !r.contattato) return false;
-            if (fAppDaFissare && (!r.contattato || r.preso_appuntamento)) return false;
-            if (fAppDaFare && (!r.preso_appuntamento || r.consulenza_fatta)) return false;
-            if (fConsFatte && !r.consulenza_fatta) return false;
-            if (fEsiti.length > 0 && (!r.esito || !fEsiti.includes(r.esito))) return false;
-            if (fAbb.length > 0 && (!r.nuovo_abbonamento_name || !fAbb.includes(r.nuovo_abbonamento_name))) return false;
+            if (fValidita === "VALIDO" && validita !== "VALIDO") return false;
+            if (fValidita === "NON_VALIDO" && validita !== "NON_VALIDO") return false;
+            if (fValidita === "DA_QUALIFICARE" && validita !== null) return false;
+            if (fMotivoNonValido && (validita !== "NON_VALIDO" || motivoNonValido !== fMotivoNonValido)) return false;
+
+            if (fDaContattare && (r.contattato || validita === "NON_VALIDO")) return false;
+            if (fContattati && (!r.contattato || validita === "NON_VALIDO")) return false;
+            if (fAppDaFissare && (!r.contattato || r.preso_appuntamento || validita === "NON_VALIDO")) return false;
+            if (fAppDaFare && (!r.preso_appuntamento || r.consulenza_fatta || validita === "NON_VALIDO")) return false;
+            if (fConsFatte && (!r.consulenza_fatta || validita === "NON_VALIDO")) return false;
+            if (fEsiti.length > 0 && (!effEsito || !fEsiti.includes(effEsito))) return false;
+            if (fAbb.length > 0 && (effEsito !== "ISCRIZIONE" || !r.nuovo_abbonamento_name || !fAbb.includes(r.nuovo_abbonamento_name))) return false;
             if (fMotiviNegativo.length > 0) {
-                if (r.esito !== "NEGATIVO") return false;
+                if (effEsito !== "NEGATIVO") return false;
                 const m = (r.motivo_negativo || "").toUpperCase();
                 if (!fMotiviNegativo.includes(m)) return false;
             }
             return true;
         });
-    }, [items, q, fContattati, fDaContattare, fAppDaFissare, fAppDaFare, fConsFatte, fEsiti, fAbb, fMotiviNegativo]);
+    }, [items, q, fValidita, fMotivoNonValido, fContattati, fDaContattare, fAppDaFissare, fAppDaFare, fConsFatte, fEsiti, fAbb, fMotiviNegativo]);
 
     const handleSort = (key: keyof Item) => {
         let direction: 'asc' | 'desc' = 'asc';
@@ -333,28 +365,35 @@ export default function LeadsClient() {
     // KPI funnel calculation for Leads
     const kpi = useMemo(() => {
         const totale = items.length;
-        const contattati = items.filter(r => !!r.contattato).length;
-        const appuntamentiDaFissare = items.filter(r => !!r.contattato && !r.preso_appuntamento).length;
-        const appuntamentiDaFare = items.filter(r => !!r.preso_appuntamento && !r.consulenza_fatta).length;
-        const fatte = items.filter(r => !!r.consulenza_fatta).length;
-        const daFare = items.filter(r => !r.contattato).length;
-        
-        const iscritti = items.filter(r => r.esito === "ISCRIZIONE").length;
-        const inAttesa = items.filter(r => r.esito === "IN ATTESA").length;
-        const negativiTotali = items.filter(r => r.esito === "NEGATIVO").length;
+        const validi = items.filter(r => getLeadValidita(r) === "VALIDO").length;
+        const nonValidi = items.filter(r => getLeadValidita(r) === "NON_VALIDO").length;
+        const nonValidiGiaCliente = items.filter(r => getMotivoNonValido(r) === "GIA_CLIENTE").length;
+        const nonValidiErrore = items.filter(r => getMotivoNonValido(r) === "ERRORE").length;
+        const daQualificare = items.filter(r => getLeadValidita(r) === null).length;
 
-        const tassoChiusura = fatte > 0 ? Math.round((iscritti / fatte) * 100) : 0;
+        const activeItems = items.filter(r => getLeadValidita(r) !== "NON_VALIDO");
+        const contattati = activeItems.filter(r => !!r.contattato).length;
+        const appuntamentiDaFissare = activeItems.filter(r => !!r.contattato && !r.preso_appuntamento).length;
+        const appuntamentiDaFare = activeItems.filter(r => !!r.preso_appuntamento && !r.consulenza_fatta).length;
+        const fatte = activeItems.filter(r => !!r.consulenza_fatta).length;
+        const daFare = activeItems.filter(r => !r.contattato).length;
 
-        const esiti = [
-            { esito: "ISCRIZIONE", cnt: iscritti },
-            { esito: "IN ATTESA", cnt: inAttesa },
-            { esito: "NEGATIVO", cnt: negativiTotali }
+        const iscritti = items.filter(r => getLeadEsito(r) === "ISCRIZIONE").length;
+        const passAttivati = items.filter(r => getLeadEsito(r) === "PASS_ATTIVATO").length;
+        const negativiTotali = items.filter(r => getLeadEsito(r) === "NEGATIVO").length;
+
+        const tassoChiusura = validi > 0 ? Math.round((iscritti / validi) * 100) : 0;
+
+        const esiti: Array<{ esito: LeadEsito; label: string; cnt: number }> = [
+            { esito: "ISCRIZIONE", label: "ISCRIZIONE", cnt: iscritti },
+            { esito: "PASS_ATTIVATO", label: "PASS ATTIVATO", cnt: passAttivati },
+            { esito: "NEGATIVO", label: "NEGATIVO", cnt: negativiTotali },
         ];
 
         // Breakdown abbonamenti venduti
         const abbMap = new Map<string, number>();
         for (const r of items) {
-            if (r.esito === "ISCRIZIONE") {
+            if (getLeadEsito(r) === "ISCRIZIONE") {
                 const n = r.nuovo_abbonamento_name?.trim();
                 if (n) abbMap.set(n, (abbMap.get(n) || 0) + 1);
             }
@@ -363,16 +402,17 @@ export default function LeadsClient() {
 
         // Breakdown motivazioni negativi
         const motiviNegativo = MOTIVI_NEGATIVO.map(m => {
-            const cnt = items.filter(r => r.esito === "NEGATIVO" && (r.motivo_negativo || "").toUpperCase() === m.value).length;
+            const cnt = items.filter(r => getLeadEsito(r) === "NEGATIVO" && (r.motivo_negativo || "").toUpperCase() === m.value).length;
             const pct = negativiTotali > 0 ? Math.round((cnt / negativiTotali) * 100) : 0;
             return { value: m.value, label: m.label, cnt, pct };
         });
-        const negativiSenzaMotivo = items.filter(r => r.esito === "NEGATIVO" && !r.motivo_negativo).length;
+        const negativiSenzaMotivo = items.filter(r => getLeadEsito(r) === "NEGATIVO" && !r.motivo_negativo).length;
         const negativiSenzaMotivoPct = negativiTotali > 0 ? Math.round((negativiSenzaMotivo / negativiTotali) * 100) : 0;
 
         return {
-            totale, contattati, appuntamentiDaFissare, appuntamentiDaFare, fatte, daFare,
-            iscritti, inAttesa, tassoChiusura, esiti, nuoviAbb,
+            totale, validi, nonValidi, nonValidiGiaCliente, nonValidiErrore, daQualificare,
+            contattati, appuntamentiDaFissare, appuntamentiDaFare, fatte, daFare,
+            iscritti, passAttivati, tassoChiusura, esiti, nuoviAbb,
             negativiTotali, motiviNegativo, negativiSenzaMotivo, negativiSenzaMotivoPct
         };
     }, [items]);
@@ -395,6 +435,7 @@ export default function LeadsClient() {
             motivo_negativo: r.motivo_negativo || null,
             note: r.note || null,
             entry_id: r.entry_id || null,
+            meta: r.meta || {},
         };
         const res = await fetch(`/api/consulenze/items?id=${r.id}`, {
             method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
@@ -402,9 +443,88 @@ export default function LeadsClient() {
         if (!res.ok) throw new Error("Errore salvataggio riga");
     };
 
+    const openEsitoModal = (r: Item) => {
+        setTempEsito(getLeadEsito(r));
+        setTempNuovoAbb(r.nuovo_abbonamento_name || "");
+        setTempMotivoNegativo(r.motivo_negativo || "");
+        setTempNote(r.note || "");
+        setActionModal({ type: 'SET_ESITO', item: r });
+    };
+
+    const handleSetValidita = async (r: Item, nextValidita: "VALIDO" | "NON_VALIDO") => {
+        if (r._editing) return;
+        const currValidita = getLeadValidita(r);
+        if (currValidita === nextValidita) return;
+
+        let updated: Item;
+        if (nextValidita === "VALIDO") {
+            updated = {
+                ...r,
+                meta: {
+                    ...(r.meta || {}),
+                    lead_validita: "VALIDO",
+                    motivo_non_valido: null,
+                },
+            };
+        } else {
+            updated = {
+                ...r,
+                preso_appuntamento: false,
+                consulenza_fatta: false,
+                data_consulenza: null,
+                esito: null,
+                nuovo_abbonamento_name: null,
+                data_risposta: null,
+                motivo_negativo: null,
+                meta: {
+                    ...(r.meta || {}),
+                    lead_validita: "NON_VALIDO",
+                    motivo_non_valido: r.meta?.motivo_non_valido || null,
+                    lead_esito: null,
+                },
+            };
+        }
+
+        setItems(it => it.map(x => x.id === r.id ? updated : x));
+        try {
+            await persistFullRow(updated);
+        } catch {
+            alert("Errore salvataggio qualifica lead");
+            reloadItems(gestioneId);
+        }
+    };
+
+    const handleSetMotivoNonValido = async (r: Item, motivo: MotivoNonValido) => {
+        if (r._editing) return;
+        const updated: Item = {
+            ...r,
+            preso_appuntamento: false,
+            consulenza_fatta: false,
+            data_consulenza: null,
+            esito: null,
+            nuovo_abbonamento_name: null,
+            data_risposta: null,
+            motivo_negativo: null,
+            meta: {
+                ...(r.meta || {}),
+                lead_validita: "NON_VALIDO",
+                motivo_non_valido: motivo,
+                lead_esito: null,
+            },
+        };
+        setItems(it => it.map(x => x.id === r.id ? updated : x));
+        try {
+            await persistFullRow(updated);
+        } catch {
+            alert("Errore salvataggio motivazione");
+            reloadItems(gestioneId);
+        }
+    };
+
     // Step Click Handling
     const handleStepClick = (r: Item, step: 'CONTATTATO' | 'APPUNTAMENTO' | 'FATTA') => {
         if (r._editing) return;
+        if (getLeadValidita(r) === "NON_VALIDO") return;
 
         if (step === 'CONTATTATO') {
             if (r.contattato) {
@@ -426,12 +546,7 @@ export default function LeadsClient() {
             if (r.consulenza_fatta) {
                 setActionModal({ type: 'CONFIRM_RESET', item: r, step: 'FATTA' });
             } else {
-                setTempEsito(r.esito || null);
-                setTempNuovoAbb(r.nuovo_abbonamento_name || "");
-                setTempDataRisp(r.data_risposta || "");
-                setTempMotivoNegativo(r.motivo_negativo || "");
-                setTempNote(r.note || "");
-                setActionModal({ type: 'SET_ESITO', item: r });
+                openEsitoModal(r);
             }
         }
     };
@@ -440,7 +555,7 @@ export default function LeadsClient() {
         const { type, item, step } = actionModal;
         if (!item) return;
 
-        let updated = { ...item };
+        let updated: Item = { ...item };
 
         if (type === 'CONFIRM_RESET') {
             if (step === 'CONTATTATO') {
@@ -452,6 +567,7 @@ export default function LeadsClient() {
                 updated.nuovo_abbonamento_name = null;
                 updated.data_risposta = null;
                 updated.motivo_negativo = null;
+                updated.meta = { ...(item.meta || {}), lead_esito: null };
             } else if (step === 'APPUNTAMENTO') {
                 updated.preso_appuntamento = false;
                 updated.consulenza_fatta = false;
@@ -460,12 +576,14 @@ export default function LeadsClient() {
                 updated.nuovo_abbonamento_name = null;
                 updated.data_risposta = null;
                 updated.motivo_negativo = null;
+                updated.meta = { ...(item.meta || {}), lead_esito: null };
             } else if (step === 'FATTA') {
                 updated.consulenza_fatta = false;
                 updated.esito = null;
                 updated.nuovo_abbonamento_name = null;
                 updated.data_risposta = null;
                 updated.motivo_negativo = null;
+                updated.meta = { ...(item.meta || {}), lead_esito: null };
             }
         } else if (type === 'SET_APPUNTAMENTO') {
             if (addToAgenda) {
@@ -488,19 +606,29 @@ export default function LeadsClient() {
             updated.contattato = true;
             updated.preso_appuntamento = true;
             updated.data_consulenza = tempDate || null;
+            updated.meta = { ...(item.meta || {}), lead_validita: "VALIDO", motivo_non_valido: null };
         } else if (type === 'SET_ESITO') {
+            if (!tempEsito) {
+                alert("Seleziona un esito (Iscrizione, Pass Attivato oppure Negativo).");
+                return;
+            }
             if (tempEsito === "ISCRIZIONE" && !tempNuovoAbb) {
-                alert("ATTENZIONE: Devi obbligatoriamente selezionare l'abbonamento sottoscritto per salvare l'iscrizione.");
+                alert("ATTENZIONE: Devi obbligatoriamente selezionare la tipologia di abbonamento per salvare l'iscrizione.");
                 return;
             }
             updated.contattato = true;
-            updated.preso_appuntamento = true;
             updated.consulenza_fatta = true;
-            updated.esito = tempEsito;
+            updated.esito = tempEsito === "PASS_ATTIVATO" ? null : tempEsito;
             updated.nuovo_abbonamento_name = tempEsito === "ISCRIZIONE" ? (tempNuovoAbb || null) : null;
-            updated.data_risposta = (tempEsito === "IN ATTESA") ? (tempDataRisp || null) : null;
-            updated.motivo_negativo = (tempEsito === "NEGATIVO") ? (tempMotivoNegativo || null) : null;
+            updated.data_risposta = null;
+            updated.motivo_negativo = tempEsito === "NEGATIVO" ? (tempMotivoNegativo || null) : null;
             updated.note = tempNote || null;
+            updated.meta = {
+                ...(item.meta || {}),
+                lead_validita: "VALIDO",
+                motivo_non_valido: null,
+                lead_esito: tempEsito,
+            };
         }
 
         setItems(it => it.map(x => x.id === item.id ? updated : x));
@@ -643,7 +771,12 @@ export default function LeadsClient() {
                 contattato: true,
                 preso_appuntamento: true,
                 data_consulenza: entryDate,
-                entry_id: entryId
+                entry_id: entryId,
+                meta: {
+                    ...(item.meta || {}),
+                    lead_validita: "VALIDO" as const,
+                    motivo_non_valido: null,
+                },
             };
             setItems(it => it.map(x => x.id === item.id ? updated : x));
             try { await persistFullRow(updated); } catch { reloadItems(gestioneId); }
@@ -718,82 +851,118 @@ export default function LeadsClient() {
             {actionModal.type === 'SET_ESITO' && (
                 <ActionModal
                     isOpen={true}
-                    title="Esito Consulenza Prospect"
+                    title="Esito Lead Valido"
                     confirmLabel="Salva Esito"
                     onClose={() => setActionModal({ type: null, item: null })}
                     onConfirm={confirmAction}
                 >
                     <div className="space-y-4">
-                        <p className="text-sm text-slate-600">Registra l'esito per <b>{actionModal.item?.nome} {actionModal.item?.cognome}</b>.</p>
+                        <p className="text-sm text-slate-600">
+                            Seleziona l&apos;esito per <b>{actionModal.item?.nome} {actionModal.item?.cognome}</b>.
+                        </p>
 
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="col-span-2 space-y-1">
-                                <label className="text-xs font-bold text-slate-700 uppercase">Esito Lead</label>
-                                <CustomSelect
-                                    options={ESITI.map(e => ({ value: e, label: e }))}
-                                    value={tempEsito || ""}
-                                    onChange={v => {
-                                        const next = (v || null) as Item["esito"];
-                                        setTempEsito(next);
-                                        if (next !== "NEGATIVO") setTempMotivoNegativo("");
-                                        if (next !== "ISCRIZIONE") setTempNuovoAbb("");
-                                        if (next !== "IN ATTESA") setTempDataRisp("");
+                        <div className="space-y-2">
+                            <label className="text-xs font-bold text-slate-700 uppercase">Esito Lead</label>
+                            <div className="grid grid-cols-3 gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setTempEsito("ISCRIZIONE");
+                                        setTempMotivoNegativo("");
                                     }}
-                                    placeholder="— Seleziona Esito —"
+                                    className={cn(
+                                        "flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border-2 text-xs font-extrabold transition-all cursor-pointer",
+                                        tempEsito === "ISCRIZIONE"
+                                            ? "bg-emerald-50 border-emerald-500 text-emerald-800 shadow-sm ring-2 ring-emerald-200"
+                                            : "bg-white border-slate-200 text-slate-600 hover:border-emerald-300 hover:bg-emerald-50/40"
+                                    )}
+                                >
+                                    <CheckCircle2 className={cn("w-5 h-5", tempEsito === "ISCRIZIONE" ? "text-emerald-600" : "text-slate-400")} />
+                                    <span>ISCRIZIONE</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setTempEsito("PASS_ATTIVATO");
+                                        setTempNuovoAbb("");
+                                        setTempMotivoNegativo("");
+                                    }}
+                                    className={cn(
+                                        "flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border-2 text-xs font-extrabold transition-all cursor-pointer",
+                                        tempEsito === "PASS_ATTIVATO"
+                                            ? "bg-violet-50 border-violet-500 text-violet-800 shadow-sm ring-2 ring-violet-200"
+                                            : "bg-white border-slate-200 text-slate-600 hover:border-violet-300 hover:bg-violet-50/40"
+                                    )}
+                                >
+                                    <Ticket className={cn("w-5 h-5", tempEsito === "PASS_ATTIVATO" ? "text-violet-600" : "text-slate-400")} />
+                                    <span>PASS ATTIVATO</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setTempEsito("NEGATIVO");
+                                        setTempNuovoAbb("");
+                                    }}
+                                    className={cn(
+                                        "flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border-2 text-xs font-extrabold transition-all cursor-pointer",
+                                        tempEsito === "NEGATIVO"
+                                            ? "bg-rose-50 border-rose-500 text-rose-800 shadow-sm ring-2 ring-rose-200"
+                                            : "bg-white border-slate-200 text-slate-600 hover:border-rose-300 hover:bg-rose-50/40"
+                                    )}
+                                >
+                                    <XCircle className={cn("w-5 h-5", tempEsito === "NEGATIVO" ? "text-rose-600" : "text-slate-400")} />
+                                    <span>NEGATIVO</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {tempEsito === "ISCRIZIONE" && (
+                            <div className="space-y-1 animate-in fade-in slide-in-from-top-1">
+                                <label className="text-xs font-bold text-emerald-800 uppercase flex items-center justify-between">
+                                    <span>Tipologia di Abbonamento</span>
+                                    <span className="text-red-500 font-bold">* Obbligatorio</span>
+                                </label>
+                                <CustomSelect
+                                    options={abbOptions.map(o => ({ value: o, label: o }))}
+                                    value={tempNuovoAbb}
+                                    onChange={v => setTempNuovoAbb(v)}
+                                    placeholder="— Seleziona Tipologia Abbonamento —"
                                 />
                             </div>
+                        )}
 
-                            {tempEsito === "ISCRIZIONE" && (
-                                <div className="col-span-2 space-y-1 animate-in fade-in slide-in-from-top-1">
-                                    <label className="text-xs font-bold text-emerald-800 uppercase flex items-center justify-between">
-                                        <span>Abbonamento Sottoscritto</span>
-                                        <span className="text-red-500 font-bold">* Obbligatorio</span>
-                                    </label>
-                                    <CustomSelect
-                                        options={abbOptions.map(o => ({ value: o, label: o }))}
-                                        value={tempNuovoAbb}
-                                        onChange={v => setTempNuovoAbb(v)}
-                                        placeholder="— Seleziona Abbonamento Acquistato —"
-                                    />
-                                </div>
-                            )}
+                        {tempEsito === "PASS_ATTIVATO" && (
+                            <div className="p-3 rounded-xl bg-violet-50 border border-violet-200 text-xs text-violet-900 font-medium animate-in fade-in slide-in-from-top-1 flex items-center gap-2">
+                                <Ticket className="w-4 h-4 text-violet-600 shrink-0" />
+                                <span>Il lead verrà registrato come <b>PASS ATTIVATO</b>.</span>
+                            </div>
+                        )}
 
-                            {tempEsito === "NEGATIVO" && (
-                                <div className="col-span-2 space-y-1 animate-in fade-in slide-in-from-top-1">
-                                    <label className="text-xs font-bold text-rose-700 uppercase flex items-center justify-between">
-                                        <span>Motivazione Negativo</span>
-                                        <span className="text-[10px] font-normal text-rose-500 lowercase">(opzionale)</span>
-                                    </label>
-                                    <CustomSelect
-                                        options={MOTIVI_NEGATIVO.map(m => ({ value: m.value, label: m.label }))}
-                                        value={tempMotivoNegativo}
-                                        onChange={v => setTempMotivoNegativo(v)}
-                                        placeholder="— Seleziona Motivazione —"
-                                    />
-                                </div>
-                            )}
-
-                            {tempEsito === "IN ATTESA" && (
-                                <div className="col-span-2 space-y-1 animate-in fade-in slide-in-from-top-1">
-                                    <label className="text-xs font-bold text-amber-800 uppercase">Data Ricontatto / Risposta</label>
-                                    <input
-                                        type="date"
-                                        className="input w-full"
-                                        value={tempDataRisp}
-                                        onChange={e => setTempDataRisp(e.target.value)}
-                                    />
-                                </div>
-                            )}
-
-                            <div className="col-span-2 space-y-1">
-                                <label className="text-xs font-bold text-slate-500 uppercase">Note Aggiuntive</label>
-                                <textarea
-                                    className="input w-full min-h-[80px] resize-none text-sm"
-                                    placeholder="Scrivi qui eventuali note o feedback..."
-                                    value={tempNote}
-                                    onChange={e => setTempNote(e.target.value)}
+                        {tempEsito === "NEGATIVO" && (
+                            <div className="space-y-1 animate-in fade-in slide-in-from-top-1">
+                                <label className="text-xs font-bold text-rose-700 uppercase flex items-center justify-between">
+                                    <span>Motivazione Negativo</span>
+                                    <span className="text-[10px] font-normal text-rose-500 lowercase">(opzionale)</span>
+                                </label>
+                                <CustomSelect
+                                    options={MOTIVI_NEGATIVO.map(m => ({ value: m.value, label: m.label }))}
+                                    value={tempMotivoNegativo}
+                                    onChange={v => setTempMotivoNegativo(v)}
+                                    placeholder="— Seleziona Motivazione —"
                                 />
                             </div>
+                        )}
+
+                        <div className="space-y-1">
+                            <label className="text-xs font-bold text-slate-500 uppercase">Note Aggiuntive</label>
+                            <textarea
+                                className="input w-full min-h-[80px] resize-none text-sm"
+                                placeholder="Scrivi qui eventuali note o feedback..."
+                                value={tempNote}
+                                onChange={e => setTempNote(e.target.value)}
+                            />
                         </div>
                     </div>
                 </ActionModal>
@@ -864,7 +1033,7 @@ export default function LeadsClient() {
                         </div>
 
                         {/* Reset Filter Button */}
-                        {(fDaContattare || fContattati || fAppDaFissare || fAppDaFare || fConsFatte || fEsiti.length > 0 || fAbb.length > 0 || fMotiviNegativo.length > 0) && (
+                        {(fValidita || fMotivoNonValido || fDaContattare || fContattati || fAppDaFissare || fAppDaFare || fConsFatte || fEsiti.length > 0 || fAbb.length > 0 || fMotiviNegativo.length > 0) && (
                             <button 
                                 onClick={resetFiltri}
                                 className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 text-rose-600 border border-rose-200 rounded-xl text-xs font-bold hover:bg-rose-100 transition-colors cursor-pointer"
@@ -902,12 +1071,44 @@ export default function LeadsClient() {
             <div className="bg-slate-50 border-b border-slate-200 py-5 sm:py-6 px-4 md:px-8">
                 <div className="grid grid-cols-2 md:grid-cols-7 gap-4 max-w-[1700px] mx-auto">
                     {/* Totale */}
-                    <div onClick={() => { resetFiltri(); }} className={cn("saas-panel p-4 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group", (!fDaContattare && !fContattati && !fAppDaFissare && !fAppDaFare && !fConsFatte && fEsiti.length === 0 && fAbb.length === 0 && fMotiviNegativo.length === 0) ? "ring-2 ring-slate-400 border-transparent" : "")}>
+                    <div onClick={() => { resetFiltri(); }} className={cn("saas-panel p-4 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group", (!fValidita && !fMotivoNonValido && !fDaContattare && !fContattati && !fAppDaFissare && !fAppDaFare && !fConsFatte && fEsiti.length === 0 && fAbb.length === 0 && fMotiviNegativo.length === 0) ? "ring-2 ring-slate-400 border-transparent" : "")}>
                         <div className="flex items-center justify-between mb-1">
                             <h3 className="text-[12px] font-bold text-slate-500 uppercase tracking-wide group-hover:text-slate-700">Totale Leads</h3>
                             <Users className="w-4 h-4 text-slate-400" />
                         </div>
                         <p className="text-2xl font-extrabold text-slate-900">{kpi.totale}</p>
+                    </div>
+
+                    {/* Lead Validi */}
+                    <div onClick={() => { resetFiltri(); setFValidita("VALIDO"); }} className={cn("saas-panel p-4 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group", fValidita === "VALIDO" ? "ring-2 ring-cyan-500 border-transparent" : "")}>
+                        <div className="flex items-center justify-between mb-1">
+                            <h3 className="text-[12px] font-bold text-cyan-700 uppercase tracking-wide group-hover:text-cyan-900">Lead Validi</h3>
+                            <ThumbsUp className="w-4 h-4 text-cyan-500" />
+                        </div>
+                        <div className="flex items-baseline justify-between gap-2">
+                            <p className="text-2xl font-extrabold text-cyan-800">{kpi.validi}</p>
+                            {kpi.daQualificare > 0 && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                                    {kpi.daQualificare} da qual.
+                                </span>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Lead Non Validi */}
+                    <div onClick={() => { resetFiltri(); setFValidita("NON_VALIDO"); }} className={cn("saas-panel p-4 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group", fValidita === "NON_VALIDO" && !fMotivoNonValido ? "ring-2 ring-slate-500 border-transparent" : "")}>
+                        <div className="flex items-center justify-between mb-1">
+                            <h3 className="text-[12px] font-bold text-slate-500 uppercase tracking-wide group-hover:text-slate-700">Non Validi</h3>
+                            <Ban className="w-4 h-4 text-rose-400" />
+                        </div>
+                        <div className="flex items-baseline justify-between gap-1">
+                            <p className="text-2xl font-extrabold text-slate-700">{kpi.nonValidi}</p>
+                            {kpi.nonValidi > 0 && (
+                                <span className="text-[10px] font-semibold text-slate-400 truncate">
+                                    {kpi.nonValidiGiaCliente} cli · {kpi.nonValidiErrore} err
+                                </span>
+                            )}
+                        </div>
                     </div>
 
                     {/* Da Contattare */}
@@ -919,24 +1120,6 @@ export default function LeadsClient() {
                         <p className="text-2xl font-extrabold text-slate-900">{kpi.daFare}</p>
                     </div>
 
-                    {/* Contattati */}
-                    <div onClick={() => { resetFiltri(); setFContattati(true); }} className={cn("saas-panel p-4 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group", fContattati && !fAppDaFissare && !fAppDaFare && !fConsFatte ? "ring-2 ring-cyan-500 border-transparent" : "")}>
-                        <div className="flex items-center justify-between mb-1">
-                            <h3 className="text-[12px] font-bold text-slate-500 uppercase tracking-wide group-hover:text-slate-700">Contattati</h3>
-                            <MessageCircle className="w-4 h-4 text-blue-500" />
-                        </div>
-                        <p className="text-2xl font-extrabold text-slate-900">{kpi.contattati}</p>
-                    </div>
-
-                    {/* Da Fissare */}
-                    <div onClick={() => { resetFiltri(); setFAppDaFissare(true); }} className={cn("saas-panel p-4 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group", fAppDaFissare ? "ring-2 ring-orange-500 border-transparent" : "")}>
-                        <div className="flex items-center justify-between mb-1">
-                            <h3 className="text-[12px] font-bold text-slate-500 uppercase tracking-wide group-hover:text-slate-700">Da Fissare</h3>
-                            <Phone className="w-4 h-4 text-orange-500" />
-                        </div>
-                        <p className="text-2xl font-extrabold text-slate-900">{kpi.appuntamentiDaFissare}</p>
-                    </div>
-
                     {/* Fissati (Da Svolgere) */}
                     <div onClick={() => { resetFiltri(); setFAppDaFare(true); }} className={cn("saas-panel p-4 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group", fAppDaFare ? "ring-2 ring-teal-500 border-transparent" : "")}>
                         <div className="flex items-center justify-between mb-1">
@@ -946,40 +1129,50 @@ export default function LeadsClient() {
                         <p className="text-2xl font-extrabold text-slate-900">{kpi.appuntamentiDaFare}</p>
                     </div>
 
-                    {/* Consulenze Svolte */}
-                    <div onClick={() => { resetFiltri(); setFConsFatte(true); }} className={cn("saas-panel p-4 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group", fConsFatte ? "ring-2 ring-emerald-500 border-transparent" : "")}>
+                    {/* Pass Attivati */}
+                    <div onClick={() => { resetFiltri(); setFEsiti(["PASS_ATTIVATO"]); }} className={cn("saas-panel p-4 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group", fEsiti.includes("PASS_ATTIVATO") ? "ring-2 ring-violet-500 border-transparent" : "")}>
                         <div className="flex items-center justify-between mb-1">
-                            <h3 className="text-[12px] font-bold text-slate-500 uppercase tracking-wide group-hover:text-slate-700">Consulenze Svolte</h3>
-                            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                            <h3 className="text-[12px] font-bold text-violet-700 uppercase tracking-wide group-hover:text-violet-900">Pass Attivati</h3>
+                            <Ticket className="w-4 h-4 text-violet-500" />
                         </div>
-                        <p className="text-2xl font-extrabold text-slate-900">{kpi.fatte}</p>
+                        <p className="text-2xl font-extrabold text-violet-700">{kpi.passAttivati}</p>
                     </div>
 
                     {/* Iscrizioni (Venduti) */}
                     <div onClick={() => { resetFiltri(); setFEsiti(["ISCRIZIONE"]); }} className={cn("saas-panel p-4 cursor-pointer hover:border-slate-300 hover:shadow-md transition-all group", fEsiti.includes("ISCRIZIONE") ? "ring-2 ring-emerald-600 border-transparent" : "")}>
                         <div className="flex items-center justify-between mb-1">
-                            <h3 className="text-[12px] font-bold text-emerald-700 uppercase tracking-wide group-hover:text-emerald-900">Iscrizioni Chiuse</h3>
+                            <h3 className="text-[12px] font-bold text-emerald-700 uppercase tracking-wide group-hover:text-emerald-900">Iscrizioni</h3>
                             <Check className="w-4 h-4 text-emerald-600" />
                         </div>
                         <div className="flex items-baseline justify-between gap-2">
                             <p className="text-2xl font-extrabold text-emerald-700">{kpi.iscritti}</p>
                             <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                                {kpi.tassoChiusura}% chiusura
+                                {kpi.tassoChiusura}% su validi
                             </span>
                         </div>
                     </div>
                 </div>
 
-                {/* Esiti & Abbonamenti Break-down */}
+                {/* Esiti & Abbonamenti & Non Validi Break-down */}
                 <div className="mt-5 max-w-[1700px] mx-auto">
-                    <div className="bg-white/90 border border-slate-200/90 rounded-2xl px-5 py-3.5 shadow-xs flex flex-col md:flex-row gap-4 items-center justify-center">
+                    <div className="bg-white/90 border border-slate-200/90 rounded-2xl px-5 py-3.5 shadow-xs flex flex-col md:flex-row gap-4 items-center justify-center flex-wrap">
                         {/* Esiti Breakdown */}
                         <div className="flex gap-2.5 flex-wrap justify-center items-center py-0.5">
                             {kpi.esiti.map(e => {
                                 let colorClass = "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100";
                                 let badgeClass = "text-slate-900";
-                                if (e.esito === "ISCRIZIONE") { colorClass = "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"; badgeClass = "text-emerald-900"; }
-                                if (e.esito === "IN ATTESA") { colorClass = "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"; badgeClass = "text-amber-900"; }
+                                if (e.esito === "ISCRIZIONE") {
+                                    colorClass = fEsiti.includes("ISCRIZIONE")
+                                        ? "bg-emerald-100 text-emerald-900 border-emerald-400 ring-2 ring-emerald-300"
+                                        : "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100";
+                                    badgeClass = "text-emerald-900";
+                                }
+                                if (e.esito === "PASS_ATTIVATO") {
+                                    colorClass = fEsiti.includes("PASS_ATTIVATO")
+                                        ? "bg-violet-100 text-violet-900 border-violet-400 ring-2 ring-violet-300"
+                                        : "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100";
+                                    badgeClass = "text-violet-900";
+                                }
                                 if (e.esito === "NEGATIVO") { 
                                     const isSelected = fEsiti.includes("NEGATIVO") || showNegativiKpi || fMotiviNegativo.length > 0;
                                     colorClass = isSelected
@@ -1000,13 +1193,14 @@ export default function LeadsClient() {
                                                     setShowNegativiKpi(true);
                                                 }
                                             } else {
+                                                const wasSelected = fEsiti.includes(e.esito);
                                                 resetFiltri();
-                                                setFEsiti([e.esito]);
+                                                if (!wasSelected) setFEsiti([e.esito]);
                                             }
                                         }}
                                         className={cn("flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-bold cursor-pointer transition-all shadow-xs hover:scale-[1.02]", colorClass)}
                                     >
-                                        <span>{e.esito}</span>
+                                        <span>{e.label}</span>
                                         <span className={cn("bg-white px-2 py-0.5 rounded-md shadow-xs text-xs font-black", badgeClass)}>{e.cnt}</span>
                                         {e.esito === "NEGATIVO" && kpi.negativiTotali > 0 && (
                                             <ChevronDown className={cn("w-3.5 h-3.5 text-red-500 transition-transform ml-0.5", (showNegativiKpi || fEsiti.includes("NEGATIVO") || fMotiviNegativo.length > 0) && "rotate-180")} />
@@ -1026,6 +1220,47 @@ export default function LeadsClient() {
                                             <span className="bg-white px-2 py-0.5 rounded-md shadow-xs text-emerald-900 text-xs font-black">{abb.cnt}</span>
                                         </div>
                                     ))}
+                                </div>
+                            </>
+                        )}
+
+                        {kpi.nonValidi > 0 && (
+                            <>
+                                <div className="w-px h-6 bg-slate-200 hidden md:block"></div>
+                                <div className="flex gap-2 flex-wrap justify-center items-center py-0.5">
+                                    <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wide">Non validi:</span>
+                                    <div
+                                        onClick={() => {
+                                            const was = fMotivoNonValido === "GIA_CLIENTE";
+                                            resetFiltri();
+                                            if (!was) { setFValidita("NON_VALIDO"); setFMotivoNonValido("GIA_CLIENTE"); }
+                                        }}
+                                        className={cn(
+                                            "flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold cursor-pointer transition-all",
+                                            fMotivoNonValido === "GIA_CLIENTE"
+                                                ? "bg-slate-200 text-slate-900 border-slate-400 ring-2 ring-slate-300"
+                                                : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                                        )}
+                                    >
+                                        <span>Già cliente</span>
+                                        <span className="bg-white px-1.5 py-0.5 rounded text-slate-800 font-black">{kpi.nonValidiGiaCliente}</span>
+                                    </div>
+                                    <div
+                                        onClick={() => {
+                                            const was = fMotivoNonValido === "ERRORE";
+                                            resetFiltri();
+                                            if (!was) { setFValidita("NON_VALIDO"); setFMotivoNonValido("ERRORE"); }
+                                        }}
+                                        className={cn(
+                                            "flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold cursor-pointer transition-all",
+                                            fMotivoNonValido === "ERRORE"
+                                                ? "bg-orange-100 text-orange-900 border-orange-400 ring-2 ring-orange-300"
+                                                : "bg-orange-50/70 text-orange-700 border-orange-200 hover:bg-orange-100"
+                                        )}
+                                    >
+                                        <span>Errore</span>
+                                        <span className="bg-white px-1.5 py-0.5 rounded text-orange-900 font-black">{kpi.nonValidiErrore}</span>
+                                    </div>
                                 </div>
                             </>
                         )}
@@ -1100,8 +1335,9 @@ export default function LeadsClient() {
                                         Prospect {sortConfig?.key === 'cognome' && (sortConfig.direction === 'asc' ? '↑' : '↓')}
                                     </th>
                                     <th className="py-3.5 px-4 text-center">Interesse / Canale</th>
-                                    <th className="py-3.5 px-4 text-center min-w-[280px]">Fase Contatto</th>
-                                    <th className="py-3.5 px-4 text-center">Esito / Dettagli</th>
+                                    <th className="py-3.5 px-4 text-center min-w-[190px]">Qualifica Lead</th>
+                                    <th className="py-3.5 px-4 text-center min-w-[240px]">Fase Contatto</th>
+                                    <th className="py-3.5 px-4 text-center min-w-[200px]">Esito / Dettagli</th>
                                     <th className="py-3.5 px-4">Note</th>
                                     <th className="py-3.5 px-4 text-right">Azioni</th>
                                 </tr>
@@ -1109,15 +1345,28 @@ export default function LeadsClient() {
                             <tbody className="divide-y divide-slate-100 text-xs">
                                 {sortedRows.length === 0 ? (
                                     <tr>
-                                        <td colSpan={6} className="text-center py-12 text-slate-400">
+                                        <td colSpan={7} className="text-center py-12 text-slate-400">
                                             {loading ? "Caricamento leads..." : "Nessun lead trovato con i filtri attuali."}
                                         </td>
                                     </tr>
                                 ) : (
                                     sortedRows.map(r => {
                                         const isEditing = !!r._editing;
+                                        const validita = getLeadValidita(r);
+                                        const motivoNonValido = getMotivoNonValido(r);
+                                        const effEsito = getLeadEsito(r);
+                                        const isNonValido = validita === "NON_VALIDO";
+                                        const isValido = validita === "VALIDO";
+
                                         return (
-                                            <tr key={r.id} id={`lead-row-${r.id}`} className="hover:bg-slate-50/80 transition-colors group">
+                                            <tr
+                                                key={r.id}
+                                                id={`lead-row-${r.id}`}
+                                                className={cn(
+                                                    "transition-colors group",
+                                                    isNonValido ? "bg-slate-50/80 hover:bg-slate-100/70" : "hover:bg-slate-50/80"
+                                                )}
+                                            >
                                                 
                                                 {/* PROSPECT NAME & PHONE */}
                                                 <td className="py-3.5 px-4 align-top">
@@ -1128,10 +1377,13 @@ export default function LeadsClient() {
                                                             <input className="input-sm w-full font-mono text-xs" placeholder="Telefono" value={r.telefono || ""} onChange={e => setItems(it => it.map(x => x.id === r.id ? { ...x, telefono: e.target.value } : x))} />
                                                         </div>
                                                     ) : (
-                                                        <div>
+                                                        <div className={cn(isNonValido && "opacity-75")}>
                                                             <div className="flex items-center gap-2 group/timeline">
                                                                 <div 
-                                                                    className="font-bold text-slate-900 text-sm group-hover/timeline:text-brand transition-colors cursor-pointer"
+                                                                    className={cn(
+                                                                        "font-bold text-sm group-hover/timeline:text-brand transition-colors cursor-pointer",
+                                                                        isNonValido ? "text-slate-500 line-through decoration-slate-300" : "text-slate-900"
+                                                                    )}
                                                                     onClick={() => { setTimelinePhone(r.telefono); setTimelineName(`${cleanName(r.cognome)} ${cleanName(r.nome)}`); setTimelineOpen(true); }}
                                                                 >
                                                                     {cleanName(r.cognome)} {cleanName(r.nome)}
@@ -1166,7 +1418,7 @@ export default function LeadsClient() {
                                                     ) : (
                                                         <div className="flex flex-col items-center gap-1">
                                                             {r.tipo_abbonamento_corrente ? (
-                                                                <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-cyan-50 text-cyan-800 border border-cyan-200 truncate max-w-full">
+                                                                <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-cyan-50 text-cyan-800 border border-cyan-200 truncate max-w-full" title={r.tipo_abbonamento_corrente}>
                                                                     {r.tipo_abbonamento_corrente}
                                                                 </span>
                                                             ) : (
@@ -1183,92 +1435,210 @@ export default function LeadsClient() {
                                                     )}
                                                 </td>
 
-                                                {/* STEPPER CONTATTO */}
-                                                <td className="py-3.5 px-4 align-top">
-                                                    <div className="flex items-center justify-center gap-2">
-                                                        {/* Step 1: Contattato */}
-                                                        <div className="flex flex-col items-center gap-1 w-20">
-                                                            <StepIcon
-                                                                active={!r.contattato}
-                                                                completed={r.contattato}
-                                                                icon={MessageCircle}
-                                                                colorClass="amber"
-                                                                disabled={isEditing}
-                                                                onClick={() => handleStepClick(r, 'CONTATTATO')}
-                                                            />
-                                                            <span className={cn("text-[10px] font-bold uppercase", r.contattato ? "text-amber-600" : "text-slate-300")}>Contattato</span>
-                                                        </div>
-
-                                                        <div className={cn("w-4 h-0.5 mb-4", (r.contattato && r.preso_appuntamento) ? "bg-amber-300" : "bg-slate-200")}></div>
-
-                                                        {/* Step 2: Appuntamento */}
-                                                        <div className="flex flex-col items-center gap-1 w-20">
-                                                            <StepIcon
-                                                                active={r.contattato && !r.preso_appuntamento}
-                                                                completed={r.preso_appuntamento}
-                                                                icon={Calendar}
-                                                                colorClass="teal"
-                                                                disabled={isEditing}
-                                                                onClick={() => handleStepClick(r, 'APPUNTAMENTO')}
-                                                            />
-                                                            <span className={cn("text-[10px] font-bold uppercase", r.preso_appuntamento ? "text-teal-600" : "text-slate-300")}>Appuntam.</span>
-                                                        </div>
-
-                                                        <div className={cn("w-4 h-0.5 mb-4", (r.preso_appuntamento && r.consulenza_fatta) ? "bg-teal-300" : "bg-slate-200")}></div>
-
-                                                        {/* Step 3: Consulenza Fatta */}
-                                                        <div className="flex flex-col items-center gap-1 w-20">
-                                                            <StepIcon
-                                                                active={r.preso_appuntamento && !r.consulenza_fatta}
-                                                                completed={r.consulenza_fatta}
-                                                                icon={CheckCircle2}
-                                                                colorClass="emerald"
-                                                                disabled={isEditing}
-                                                                onClick={() => handleStepClick(r, 'FATTA')}
-                                                            />
-                                                            <span className={cn("text-[10px] font-bold uppercase", r.consulenza_fatta ? "text-emerald-600" : "text-slate-300")}>Fatta</span>
-                                                        </div>
+                                                {/* QUALIFICA LEAD: VALIDO / NON VALIDO */}
+                                                <td className="py-3.5 px-4 align-top text-center">
+                                                    <div className="inline-flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200 gap-0.5">
+                                                        <button
+                                                            type="button"
+                                                            disabled={isEditing}
+                                                            onClick={() => handleSetValidita(r, "VALIDO")}
+                                                            className={cn(
+                                                                "px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer",
+                                                                isValido
+                                                                    ? "bg-emerald-600 text-white shadow-xs"
+                                                                    : "text-slate-500 hover:text-emerald-700 hover:bg-white/80",
+                                                                isEditing && "opacity-50 cursor-not-allowed"
+                                                            )}
+                                                            title="Imposta come Lead Valido (apre gli esiti)"
+                                                        >
+                                                            <Check className="w-3 h-3" />
+                                                            <span>Valido</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={isEditing}
+                                                            onClick={() => handleSetValidita(r, "NON_VALIDO")}
+                                                            className={cn(
+                                                                "px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer",
+                                                                isNonValido
+                                                                    ? "bg-rose-600 text-white shadow-xs"
+                                                                    : "text-slate-500 hover:text-rose-700 hover:bg-white/80",
+                                                                isEditing && "opacity-50 cursor-not-allowed"
+                                                            )}
+                                                            title="Imposta come Lead Non Valido (Già cliente / Errore)"
+                                                        >
+                                                            <X className="w-3 h-3" />
+                                                            <span>Non valido</span>
+                                                        </button>
                                                     </div>
                                                 </td>
 
+                                                {/* STEPPER CONTATTO */}
+                                                <td className="py-3.5 px-4 align-top">
+                                                    {isNonValido ? (
+                                                        <div className="flex items-center justify-center h-full pt-1.5">
+                                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-500">
+                                                                <Ban className="w-3.5 h-3.5 text-slate-400" />
+                                                                Esiti non richiesti
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="flex items-center justify-center gap-1.5">
+                                                            {/* Step 1: Contattato */}
+                                                            <div className="flex flex-col items-center gap-1 w-16">
+                                                                <StepIcon
+                                                                    active={!r.contattato}
+                                                                    completed={r.contattato}
+                                                                    icon={MessageCircle}
+                                                                    colorClass="amber"
+                                                                    disabled={isEditing}
+                                                                    onClick={() => handleStepClick(r, 'CONTATTATO')}
+                                                                />
+                                                                <span className={cn("text-[10px] font-bold uppercase", r.contattato ? "text-amber-600" : "text-slate-300")}>Contattato</span>
+                                                            </div>
+
+                                                            <div className={cn("w-3 h-0.5 mb-4", (r.contattato && r.preso_appuntamento) ? "bg-amber-300" : "bg-slate-200")}></div>
+
+                                                            {/* Step 2: Appuntamento */}
+                                                            <div className="flex flex-col items-center gap-1 w-16">
+                                                                <StepIcon
+                                                                    active={r.contattato && !r.preso_appuntamento}
+                                                                    completed={r.preso_appuntamento}
+                                                                    icon={Calendar}
+                                                                    colorClass="teal"
+                                                                    disabled={isEditing}
+                                                                    onClick={() => handleStepClick(r, 'APPUNTAMENTO')}
+                                                                />
+                                                                <span className={cn("text-[10px] font-bold uppercase", r.preso_appuntamento ? "text-teal-600" : "text-slate-300")}>Appuntam.</span>
+                                                            </div>
+
+                                                            <div className={cn("w-3 h-0.5 mb-4", (r.preso_appuntamento && r.consulenza_fatta) ? "bg-teal-300" : "bg-slate-200")}></div>
+
+                                                            {/* Step 3: Consulenza Fatta */}
+                                                            <div className="flex flex-col items-center gap-1 w-16">
+                                                                <StepIcon
+                                                                    active={r.preso_appuntamento && !r.consulenza_fatta}
+                                                                    completed={r.consulenza_fatta}
+                                                                    icon={CheckCircle2}
+                                                                    colorClass="emerald"
+                                                                    disabled={isEditing}
+                                                                    onClick={() => handleStepClick(r, 'FATTA')}
+                                                                />
+                                                                <span className={cn("text-[10px] font-bold uppercase", r.consulenza_fatta ? "text-emerald-600" : "text-slate-300")}>Fatta</span>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </td>
+
                                                 {/* ESITO / DETTAGLI */}
-                                                <td className="py-3.5 px-4 align-top text-center min-w-[160px]">
-                                                    {r.esito === "ISCRIZIONE" && (
-                                                        <div className="flex flex-col items-center gap-1">
-                                                            <StatusBadge label="ISCRIZIONE" color="emerald" />
-                                                            {r.nuovo_abbonamento_name && (
-                                                                <span className="text-[11px] font-extrabold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                                                                    {r.nuovo_abbonamento_name}
+                                                <td className="py-3.5 px-4 align-top text-center min-w-[200px]">
+                                                    {isNonValido ? (
+                                                        <div className="flex flex-col items-center gap-1.5">
+                                                            {!motivoNonValido && (
+                                                                <span className="text-[10px] font-bold uppercase text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                                                                    Seleziona motivo:
                                                                 </span>
                                                             )}
+                                                            <div className="inline-flex items-center gap-1.5">
+                                                                {MOTIVI_NON_VALIDO.map((m) => {
+                                                                    const active = motivoNonValido === m.value;
+                                                                    return (
+                                                                        <button
+                                                                            key={m.value}
+                                                                            type="button"
+                                                                            disabled={isEditing}
+                                                                            onClick={() => handleSetMotivoNonValido(r, m.value)}
+                                                                            className={cn(
+                                                                                "px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer",
+                                                                                active
+                                                                                    ? m.value === "GIA_CLIENTE"
+                                                                                        ? "bg-slate-700 text-white border-slate-700 shadow-xs"
+                                                                                        : "bg-orange-600 text-white border-orange-600 shadow-xs"
+                                                                                    : "bg-white text-slate-600 border-slate-200 hover:border-slate-400 hover:bg-slate-50"
+                                                                            )}
+                                                                        >
+                                                                            {m.label}
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                            </div>
                                                         </div>
-                                                    )}
-                                                    {r.esito === "IN ATTESA" && (
-                                                        <div className="flex flex-col items-center gap-1">
-                                                            <StatusBadge label="IN ATTESA" color="amber" />
-                                                            {r.data_risposta && (
-                                                                <span className="text-[10px] text-amber-700 font-semibold flex items-center gap-1">
-                                                                    <Clock size={11} /> Risposta: {formatDate(r.data_risposta)}
-                                                                </span>
+                                                    ) : isValido ? (
+                                                        <div className="flex flex-col items-center gap-1.5">
+                                                            {effEsito === "ISCRIZIONE" && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isEditing}
+                                                                    onClick={() => openEsitoModal(r)}
+                                                                    className="flex flex-col items-center gap-1 group/esito cursor-pointer"
+                                                                    title="Clicca per modificare esito"
+                                                                >
+                                                                    <StatusBadge label="ISCRIZIONE" color="emerald" className="group-hover/esito:ring-2 group-hover/esito:ring-emerald-300" />
+                                                                    {r.nuovo_abbonamento_name && (
+                                                                        <span className="text-[11px] font-extrabold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                                                                            {r.nuovo_abbonamento_name}
+                                                                        </span>
+                                                                    )}
+                                                                </button>
+                                                            )}
+
+                                                            {effEsito === "PASS_ATTIVATO" && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isEditing}
+                                                                    onClick={() => openEsitoModal(r)}
+                                                                    className="flex flex-col items-center gap-1 group/esito cursor-pointer"
+                                                                    title="Clicca per modificare esito"
+                                                                >
+                                                                    <StatusBadge label="PASS ATTIVATO" color="violet" className="group-hover/esito:ring-2 group-hover/esito:ring-violet-300" />
+                                                                </button>
+                                                            )}
+
+                                                            {effEsito === "NEGATIVO" && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isEditing}
+                                                                    onClick={() => openEsitoModal(r)}
+                                                                    className="flex flex-col items-center gap-1 group/esito cursor-pointer"
+                                                                    title="Clicca per modificare esito"
+                                                                >
+                                                                    <StatusBadge label="NEGATIVO" color="red" className="group-hover/esito:ring-2 group-hover/esito:ring-red-300" />
+                                                                    {r.motivo_negativo && (
+                                                                        <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
+                                                                            {MOTIVI_NEGATIVO.find(m => m.value === (r.motivo_negativo || "").toUpperCase())?.label || r.motivo_negativo}
+                                                                        </span>
+                                                                    )}
+                                                                </button>
+                                                            )}
+
+                                                            {!effEsito && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isEditing}
+                                                                    onClick={() => openEsitoModal(r)}
+                                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-50 text-cyan-800 border border-cyan-200 hover:bg-cyan-100 hover:border-cyan-300 text-[11px] font-extrabold transition-all cursor-pointer shadow-2xs"
+                                                                >
+                                                                    <Plus className="w-3.5 h-3.5" />
+                                                                    <span>Imposta Esito</span>
+                                                                </button>
+                                                            )}
+
+                                                            {r.data_consulenza && (
+                                                                <div className="text-[10px] text-slate-400 flex items-center justify-center gap-1">
+                                                                    <Calendar size={11} /> App: {formatDate(r.data_consulenza)}
+                                                                </div>
                                                             )}
                                                         </div>
-                                                    )}
-                                                    {r.esito === "NEGATIVO" && (
-                                                        <div className="flex flex-col items-center gap-1">
-                                                            <StatusBadge label="NEGATIVO" color="red" />
-                                                            {r.motivo_negativo && (
-                                                                <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
-                                                                    {MOTIVI_NEGATIVO.find(m => m.value === (r.motivo_negativo || "").toUpperCase())?.label || r.motivo_negativo}
-                                                                </span>
+                                                    ) : (
+                                                        <div className="flex flex-col items-center justify-center pt-1.5">
+                                                            <span className="text-[11px] text-slate-400 italic">
+                                                                Qualifica prima il lead
+                                                            </span>
+                                                            {r.data_consulenza && (
+                                                                <div className="text-[10px] text-slate-400 mt-1 flex items-center justify-center gap-1">
+                                                                    <Calendar size={11} /> App: {formatDate(r.data_consulenza)}
+                                                                </div>
                                                             )}
-                                                        </div>
-                                                    )}
-                                                    {!r.esito && (
-                                                        <span className="text-slate-300 italic text-xs">—</span>
-                                                    )}
-                                                    {r.data_consulenza && (
-                                                        <div className="text-[10px] text-slate-400 mt-1 flex items-center justify-center gap-1">
-                                                            <Calendar size={11} /> App: {formatDate(r.data_consulenza)}
                                                         </div>
                                                     )}
                                                 </td>

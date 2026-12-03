@@ -43,6 +43,8 @@ export async function POST(req: Request) {
       scadenza: body?.scadenza || null,
       tipo_abbonamento_corrente: body?.tipo_abbonamento_corrente || null,
       motivo_negativo: body?.motivo_negativo || null,
+      note: body?.note || null,
+      ...(body?.meta && typeof body.meta === "object" ? { meta: body.meta } : {}),
     };
     const { data, error } = await supabase
       .from("gestione_items")
@@ -70,7 +72,7 @@ export async function PATCH(req: Request) {
       "nome", "cognome", "telefono", "scadenza", "tipo_abbonamento_corrente",
       "contattato", "preso_appuntamento", "consulenza_fatta",
       "data_consulenza", "esito", "nuovo_abbonamento_name", "data_risposta",
-      "motivo_negativo", "note"
+      "motivo_negativo", "note", "entry_id", "meta"
     ];
     const patch: any = {};
     for (const k of allowed) if (k in body) patch[k] = body[k];
