@@ -11,12 +11,16 @@ const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SB_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 
 const BUCKET_NAME = "tv-display";
-const CONFIG_PATH = "config.json";
+const CONFIGS_DIR = "configs";
+const LEGACY_CONFIG_PATH = "config.json";
 const ALLOWED_EXTS = new Set(["jpg", "jpeg", "png", "webp"]);
 
 function getAdminClient() {
   return createClient(SB_URL, SB_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }),
+    },
   });
 }
 
@@ -42,24 +46,38 @@ async function ensureBucket(supabase: ReturnType<typeof getAdminClient>) {
   }
 }
 
+function parseConfigJson(text: string): TvDisplayConfig {
+  const parsed = JSON.parse(text);
+  const slides: TvSlide[] = Array.isArray(parsed?.slides) ? parsed.slides : [];
+  const intervalSeconds = Math.max(2, Math.min(600, Number(parsed?.intervalSeconds) || 10));
+  const fitMode: TvFitMode = parsed?.fitMode === "cover" ? "cover" : "contain";
+  return {
+    intervalSeconds,
+    fitMode,
+    updatedAt: typeof parsed?.updatedAt === "string" ? parsed.updatedAt : "",
+    slides,
+  };
+}
+
 async function readConfig(supabase: ReturnType<typeof getAdminClient>): Promise<TvDisplayConfig> {
   await ensureBucket(supabase);
-  const { data, error } = await supabase.storage.from(BUCKET_NAME).download(CONFIG_PATH);
+
+  // List immutable versioned config files directly from Postgres (never CDN-cached)
+  const { data: cfgFiles } = await supabase.storage
+    .from(BUCKET_NAME)
+    .list(CONFIGS_DIR, { limit: 100, sortBy: { column: "name", order: "desc" } });
+
+  const latestJson = (cfgFiles || [])
+    .filter((f) => f.name && f.name.endsWith(".json"))
+    .sort((a, b) => b.name.localeCompare(a.name))[0];
+
+  const targetPath = latestJson ? `${CONFIGS_DIR}/${latestJson.name}` : LEGACY_CONFIG_PATH;
+  const { data, error } = await supabase.storage.from(BUCKET_NAME).download(targetPath);
   if (error || !data) {
     return { ...DEFAULT_TV_CONFIG, slides: [] };
   }
   try {
-    const text = await data.text();
-    const parsed = JSON.parse(text);
-    const slides: TvSlide[] = Array.isArray(parsed?.slides) ? parsed.slides : [];
-    const intervalSeconds = Math.max(2, Math.min(600, Number(parsed?.intervalSeconds) || 10));
-    const fitMode: TvFitMode = parsed?.fitMode === "cover" ? "cover" : "contain";
-    return {
-      intervalSeconds,
-      fitMode,
-      updatedAt: typeof parsed?.updatedAt === "string" ? parsed.updatedAt : "",
-      slides,
-    };
+    return parseConfigJson(await data.text());
   } catch {
     return { ...DEFAULT_TV_CONFIG, slides: [] };
   }
@@ -73,13 +91,29 @@ async function writeConfig(supabase: ReturnType<typeof getAdminClient>, config: 
     fitMode: config.fitMode === "cover" ? "cover" : "contain",
     updatedAt: new Date().toISOString(),
   };
+
+  // Write to a brand-new immutable filename so Cloudflare CDN can never return stale config
+  const stamp = String(Date.now()).padStart(15, "0");
+  const rand = crypto.randomBytes(4).toString("hex");
+  const newPath = `${CONFIGS_DIR}/${stamp}_${rand}.json`;
+
   const payload = Buffer.from(JSON.stringify(next, null, 2), "utf-8");
-  const { error } = await supabase.storage.from(BUCKET_NAME).upload(CONFIG_PATH, payload, {
+  const { error } = await supabase.storage.from(BUCKET_NAME).upload(newPath, payload, {
     contentType: "application/json",
-    upsert: true,
+    upsert: false,
     cacheControl: "0",
   });
   if (error) throw error;
+
+  // Clean up older versioned config files so storage stays tidy
+  const { data: oldFiles } = await supabase.storage.from(BUCKET_NAME).list(CONFIGS_DIR, { limit: 100 });
+  const toRemove = (oldFiles || [])
+    .filter((f) => f.name && `${CONFIGS_DIR}/${f.name}` !== newPath)
+    .map((f) => `${CONFIGS_DIR}/${f.name}`);
+  if (toRemove.length > 0) {
+    await supabase.storage.from(BUCKET_NAME).remove(toRemove);
+  }
+
   return next;
 }
 

@@ -81,7 +81,7 @@ export default function TvDisplaySettings() {
   async function loadConfig() {
     setLoading(true);
     try {
-      const res = await fetch("/api/tv-display", { cache: "no-store" });
+      const res = await fetch(`/api/tv-display?t=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) throw new Error("Impossibile caricare la configurazione TV");
       const data: TvDisplayConfig = await res.json();
       setConfig(data);

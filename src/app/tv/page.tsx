@@ -14,7 +14,7 @@ export default function TvDisplayPage() {
   const [showControls, setShowControls] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const lastUpdatedRef = useRef<string>("");
+  const lastSigRef = useRef<string>("");
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchConfig = useCallback(async () => {
@@ -25,9 +25,15 @@ export default function TvDisplayPage() {
       if (!res.ok) return;
       const data: TvDisplayConfig = await res.json();
 
-      // Update state only on initial load or when config actually changed
-      if (!loaded || data.updatedAt !== lastUpdatedRef.current) {
-        lastUpdatedRef.current = data.updatedAt || "";
+      const sig = JSON.stringify({
+        updatedAt: data.updatedAt || "",
+        intervalSeconds: data.intervalSeconds,
+        fitMode: data.fitMode,
+        slides: (data.slides || []).map((s) => s.id),
+      });
+
+      if (sig !== lastSigRef.current) {
+        lastSigRef.current = sig;
         setConfig(data);
         setCurrentIndex((prev) => {
           if (!data.slides || data.slides.length === 0) return 0;
@@ -39,7 +45,7 @@ export default function TvDisplayPage() {
     } finally {
       setLoaded(true);
     }
-  }, [loaded]);
+  }, []);
 
   // Initial load + periodic auto-sync
   useEffect(() => {
