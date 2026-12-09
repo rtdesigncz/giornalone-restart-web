@@ -4,6 +4,17 @@ import { NextResponse } from "next/server";
 
 export default function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  const lowerPath = pathname.toLowerCase();
+
+  // La pagina Smart TV /tv è sempre pubblica (niente login sulla TV)
+  if (lowerPath === "/tv" || lowerPath.startsWith("/tv/")) {
+    if (pathname !== lowerPath) {
+      const url = req.nextUrl.clone();
+      url.pathname = lowerPath;
+      return NextResponse.redirect(url);
+    }
+    return NextResponse.next();
+  }
 
   const isAuthed = req.cookies.get("gl_auth")?.value === "ok";
 
@@ -32,10 +43,11 @@ export const config = {
   matcher: [
     /*
      * Applica il middleware a tutte le rotte TRANNE:
+     * - pagina Smart TV (/tv)
      * - rotte API (/api/...)
      * - file statici Next.js (_next/static, _next/image)
      * - immagini, icone e file statici (.png, .jpg, .svg, .ico, .json, ecc.)
      */
-    "/((?!api|_next/static|_next/image|favicon|manifest|.*\\.(?:png|jpg|jpeg|svg|webp|ico|json|css|js|zip)$).*)",
+    "/((?!tv(?:/|$)|api|_next/static|_next/image|favicon|manifest|.*\\.(?:png|jpg|jpeg|svg|webp|ico|json|css|js|zip)$).*)",
   ],
 };
