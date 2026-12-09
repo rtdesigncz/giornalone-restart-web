@@ -6,8 +6,13 @@ export default function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const lowerPath = pathname.toLowerCase();
 
-  // La pagina Smart TV /tv è sempre pubblica (niente login sulla TV)
-  if (lowerPath === "/tv" || lowerPath.startsWith("/tv/")) {
+  // Le pagine Smart TV /tv e /tv-lite sono sempre pubbliche (niente login sulla TV)
+  if (
+    lowerPath === "/tv" ||
+    lowerPath.startsWith("/tv/") ||
+    lowerPath === "/tv-lite" ||
+    lowerPath.startsWith("/tv-lite/")
+  ) {
     if (pathname !== lowerPath) {
       const url = req.nextUrl.clone();
       url.pathname = lowerPath;
@@ -48,6 +53,6 @@ export const config = {
      * - file statici Next.js (_next/static, _next/image)
      * - immagini, icone e file statici (.png, .jpg, .svg, .ico, .json, ecc.)
      */
-    "/((?!tv(?:/|$)|api|_next/static|_next/image|favicon|manifest|.*\\.(?:png|jpg|jpeg|svg|webp|ico|json|css|js|zip)$).*)",
+    "/((?!tv(?:/|$)|tv-lite(?:/|$)|api|_next/static|_next/image|favicon|manifest|.*\\.(?:png|jpg|jpeg|svg|webp|ico|json|css|js|zip)$).*)",
   ],
 };

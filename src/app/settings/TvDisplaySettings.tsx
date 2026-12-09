@@ -61,6 +61,7 @@ export default function TvDisplaySettings() {
   const [isDragging, setIsDragging] = useState(false);
 
   const [copied, setCopied] = useState(false);
+  const [copiedLite, setCopiedLite] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [origin, setOrigin] = useState<string>("");
 
@@ -95,11 +96,19 @@ export default function TvDisplaySettings() {
   }
 
   const tvUrl = origin ? `${origin}/tv` : "/tv";
+  const tvLiteUrl = origin ? `${origin}/tv-lite` : "/tv-lite";
 
   const handleCopyUrl = () => {
     navigator.clipboard.writeText(tvUrl).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
+    });
+  };
+
+  const handleCopyLiteUrl = () => {
+    navigator.clipboard.writeText(tvLiteUrl).then(() => {
+      setCopiedLite(true);
+      setTimeout(() => setCopiedLite(false), 2000);
     });
   };
 
@@ -380,6 +389,33 @@ export default function TvDisplaySettings() {
               <span className="text-xs font-black tracking-tight">16 : 9</span>
               <span className="text-[10px] font-mono text-cyan-600">1920 × 1080</span>
             </div>
+          </div>
+        </div>
+
+        {/* Link alternativo per TV vecchie / Opera TV */}
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="text-slate-600">
+            <span className="font-bold text-slate-800">Versione Lite per Smart TV datate (Opera / VEWD):</span>{" "}
+            usa <code className="font-mono font-bold text-slate-800 bg-white px-1.5 py-0.5 rounded border border-slate-200">/tv-lite</code> (puro HTML senza JavaScript moderno)
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyLiteUrl}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold text-[11px] transition-colors cursor-pointer"
+            >
+              {copiedLite ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+              {copiedLite ? "Copiato" : "Copia /tv-lite"}
+            </button>
+            <a
+              href="/tv-lite"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-cyan-700 font-bold text-[11px] transition-colors cursor-pointer"
+            >
+              <span>Apri Lite</span>
+              <ExternalLink size={12} />
+            </a>
           </div>
         </div>
 
