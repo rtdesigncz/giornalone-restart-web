@@ -7,6 +7,11 @@ export default function middleware(req: NextRequest) {
 
   const isAuthed = req.cookies.get("gl_auth")?.value === "ok";
 
+  // La pagina Smart TV /tv è pubblica per apertura immediata dalle TV senza login
+  if (pathname === "/tv" || pathname.startsWith("/tv/")) {
+    return NextResponse.next();
+  }
+
   // Se l'utente è già autenticato e visita /login, mandalo direttamente alla dashboard
   if (pathname === "/login") {
     if (isAuthed) {

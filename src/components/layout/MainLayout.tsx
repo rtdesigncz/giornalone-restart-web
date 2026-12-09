@@ -13,9 +13,14 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
     const isFullWidth = pathname?.startsWith("/leads") || pathname?.startsWith("/consulenze") || pathname?.startsWith("/reportistica") || pathname?.startsWith("/consegna-pass") || pathname?.startsWith("/agenda") || pathname?.startsWith("/visite-mediche") || pathname?.startsWith("/ask") || pathname?.startsWith("/clienti") || pathname?.startsWith("/rinnovi");
 
     const isLogin = pathname === "/login";
+    const isTvDisplay = pathname === "/tv" || pathname?.startsWith("/tv/");
 
     if (isLogin) {
         return <div className="min-h-screen bg-slate-50">{children}</div>;
+    }
+
+    if (isTvDisplay) {
+        return <div className="fixed inset-0 w-screen h-screen bg-black overflow-hidden">{children}</div>;
     }
 
     return (

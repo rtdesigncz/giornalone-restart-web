@@ -18,6 +18,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, Plus, Trash2, Send, Loader2, Pencil, Check, X, Sliders, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
+import TvDisplaySettings from "./TvDisplaySettings";
 
 type Consulente = {
   id: string;
@@ -583,6 +584,9 @@ export default function SettingsPage() {
           </div>
         </div>
       </div>
+
+      {/* SCHERMO SMART TV (16:9) */}
+      <TvDisplaySettings />
     </div>
   </div>
   );
