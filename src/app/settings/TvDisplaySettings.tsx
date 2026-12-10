@@ -34,6 +34,8 @@ import { cn } from "@/lib/utils";
 import {
   DEFAULT_TV_CONFIG,
   TV_QR_POSITIONS,
+  TvBrandLogoConfig,
+  TvClockPosition,
   TvDisplayConfig,
   TvFitMode,
   TvFrameConfig,
@@ -354,11 +356,13 @@ export default function TvDisplaySettings() {
   };
 
   const handleSaveLayoutSettings = async (payload: {
-    intervalSeconds: number;
-    fitMode: TvFitMode;
-    showClock: boolean;
-    ticker: TvTickerConfig;
-    frame: TvFrameConfig;
+    intervalSeconds?: number;
+    fitMode?: TvFitMode;
+    showClock?: boolean;
+    clockPosition?: TvClockPosition;
+    brandLogo?: TvBrandLogoConfig;
+    ticker?: TvTickerConfig;
+    frame?: TvFrameConfig;
   }) => {
     setSavingSettings(true);
     try {
@@ -370,7 +374,7 @@ export default function TvDisplaySettings() {
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error || "Errore salvataggio");
       setConfig(json.config);
-      showToast("success", "Layout e impostazioni Smart TV salvati! Le TV si aggiorneranno entro 20s.");
+      showToast("success", "Impostazioni Smart TV salvate! Le TV si aggiorneranno entro 20s.");
     } catch (e: any) {
       showToast("error", e?.message || "Errore salvataggio impostazioni TV");
     } finally {

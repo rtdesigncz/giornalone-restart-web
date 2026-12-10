@@ -2,9 +2,14 @@
 import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
 import {
+  DEFAULT_TV_BRAND_LOGO,
   DEFAULT_TV_CONFIG,
   DEFAULT_TV_FRAME,
   DEFAULT_TV_TICKER,
+  TvBrandLogoConfig,
+  TvClockPosition,
+  TvColumnSlot,
+  TvColumnSlotType,
   TvDeviceHeartbeat,
   TvDisplayConfig,
   TvFitMode,
@@ -12,6 +17,7 @@ import {
   TvLayoutMode,
   TvOnlineStatus,
   TvSlide,
+  TvSlotSize,
   TvTickerBadgeIcon,
   TvTickerConfig,
 } from "./tvDisplay";
@@ -39,6 +45,18 @@ const VALID_BADGE_ICONS = new Set<TvTickerBadgeIcon>([
   "flame",
   "sparkles",
 ]);
+
+const VALID_CLOCK_POSITIONS = new Set<TvClockPosition>([
+  "top-right",
+  "top-left",
+  "bottom-right",
+  "bottom-left",
+  "bar",
+  "slot",
+]);
+
+const VALID_SLOT_TYPES = new Set<TvColumnSlotType>(["text", "image", "qr", "clock"]);
+const VALID_SLOT_SIZES = new Set<TvSlotSize>(["sm", "md", "lg"]);
 
 const ONLINE_WINDOW_MS = 90_000;
 const STALE_HEARTBEAT_MS = 24 * 60 * 60 * 1000;
@@ -95,6 +113,13 @@ function safeHex(val: unknown, fallback: string): string {
   return fallback;
 }
 
+function safeOptionalHex(val: unknown): string | null {
+  if (typeof val === "string" && /^#[0-9a-fA-F]{3,8}$/.test(val.trim())) {
+    return val.trim();
+  }
+  return null;
+}
+
 function normalizeSlide(raw: any): TvSlide {
   return {
     id: String(raw?.id || crypto.randomUUID()),
@@ -146,6 +171,60 @@ function normalizeSlide(raw: any): TvSlide {
   };
 }
 
+export function normalizeSlot(raw: any): TvColumnSlot {
+  const rawType = String(raw?.type || "text") as TvColumnSlotType;
+  const rawSize = String(raw?.size || "md") as TvSlotSize;
+  return {
+    id: String(raw?.id || crypto.randomUUID()),
+    type: VALID_SLOT_TYPES.has(rawType) ? rawType : "text",
+    size: VALID_SLOT_SIZES.has(rawSize) ? rawSize : "md",
+    bgColor: safeOptionalHex(raw?.bgColor),
+    textColor: safeOptionalHex(raw?.textColor),
+    title: typeof raw?.title === "string" ? raw.title : "",
+    subtitle: typeof raw?.subtitle === "string" ? raw.subtitle : "",
+    align: raw?.align === "left" ? "left" : "center",
+    imageUrl: typeof raw?.imageUrl === "string" && raw.imageUrl.trim() ? raw.imageUrl.trim() : null,
+    imagePath:
+      typeof raw?.imagePath === "string" && raw.imagePath.trim() ? raw.imagePath.trim() : null,
+    imagePaddingPx: Math.max(
+      0,
+      Math.min(48, Math.round(Number(raw?.imagePaddingPx ?? 6) || 0))
+    ),
+    qrUrl: typeof raw?.qrUrl === "string" ? raw.qrUrl : "",
+    qrLabel: typeof raw?.qrLabel === "string" ? raw.qrLabel : "",
+    qrFollowActiveSlide: Boolean(raw?.qrFollowActiveSlide),
+  };
+}
+
+export function normalizeBrandLogo(raw: any, legacyFrame?: any): TvBrandLogoConfig {
+  const url =
+    typeof raw?.url === "string" && raw.url.trim()
+      ? raw.url.trim()
+      : typeof legacyFrame?.logoUrl === "string" && legacyFrame.logoUrl.trim()
+        ? legacyFrame.logoUrl.trim()
+        : null;
+  const path =
+    typeof raw?.path === "string" && raw.path.trim()
+      ? raw.path.trim()
+      : typeof legacyFrame?.logoPath === "string" && legacyFrame.logoPath.trim()
+        ? legacyFrame.logoPath.trim()
+        : null;
+
+  return {
+    url,
+    path,
+    enabled: raw?.enabled === false ? false : true,
+    marginPx: Math.max(
+      0,
+      Math.min(48, Math.round(Number(raw?.marginPx ?? DEFAULT_TV_BRAND_LOGO.marginPx)))
+    ),
+    heightPercent: Math.max(
+      8,
+      Math.min(28, Math.round(Number(raw?.heightPercent ?? DEFAULT_TV_BRAND_LOGO.heightPercent)))
+    ),
+  };
+}
+
 export function normalizeTicker(raw: any): TvTickerConfig {
   const iconCandidate = String(raw?.badgeIcon || DEFAULT_TV_TICKER.badgeIcon) as TvTickerBadgeIcon;
   return {
@@ -180,6 +259,46 @@ export function normalizeFrame(raw: any, tickerEnabledFallback = false): TvFrame
         ? "bar"
         : "fullscreen";
 
+  // Backward-compatible slot migration from legacy sideImage/sideTitle/sideQrUrl if slots array is missing
+  let slots: TvColumnSlot[] = [];
+  if (Array.isArray(raw?.slots)) {
+    slots = raw.slots.map(normalizeSlot);
+  } else {
+    if (raw?.sideImageUrl) {
+      slots.push(
+        normalizeSlot({
+          id: "migrated-img",
+          type: "image",
+          size: "lg",
+          imageUrl: raw.sideImageUrl,
+          imagePath: raw.sideImagePath || null,
+        })
+      );
+    }
+    if (raw?.sideTitle || raw?.sideSubtitle) {
+      slots.push(
+        normalizeSlot({
+          id: "migrated-txt",
+          type: "text",
+          size: "md",
+          title: raw.sideTitle || "",
+          subtitle: raw.sideSubtitle || "",
+        })
+      );
+    }
+    if (raw?.sideQrUrl) {
+      slots.push(
+        normalizeSlot({
+          id: "migrated-qr",
+          type: "qr",
+          size: "md",
+          qrUrl: raw.sideQrUrl,
+          qrLabel: raw.sideQrLabel || "",
+        })
+      );
+    }
+  }
+
   return {
     mode,
     sidePosition: raw?.sidePosition === "right" ? "right" : "left",
@@ -205,6 +324,7 @@ export function normalizeFrame(raw: any, tickerEnabledFallback = false): TvFrame
     sideSubtitle: typeof raw?.sideSubtitle === "string" ? raw.sideSubtitle : "",
     sideQrUrl: typeof raw?.sideQrUrl === "string" ? raw.sideQrUrl : "",
     sideQrLabel: typeof raw?.sideQrLabel === "string" ? raw.sideQrLabel : "",
+    slots,
   };
 }
 
@@ -216,13 +336,20 @@ function parseConfigJson(text: string): TvDisplayConfig {
   const intervalSeconds = Math.max(2, Math.min(600, Number(parsed?.intervalSeconds) || 10));
   const fitMode: TvFitMode = parsed?.fitMode === "cover" ? "cover" : "contain";
   const showClock = Boolean(parsed?.showClock);
+  const rawClockPos = String(parsed?.clockPosition || "top-right") as TvClockPosition;
+  const clockPosition: TvClockPosition = VALID_CLOCK_POSITIONS.has(rawClockPos)
+    ? rawClockPos
+    : "top-right";
   const ticker = normalizeTicker(parsed?.ticker);
   const frame = normalizeFrame(parsed?.frame, ticker.enabled);
+  const brandLogo = normalizeBrandLogo(parsed?.brandLogo, parsed?.frame);
 
   return {
     intervalSeconds,
     fitMode,
     showClock,
+    clockPosition,
+    brandLogo,
     ticker,
     frame,
     updatedAt: typeof parsed?.updatedAt === "string" ? parsed.updatedAt : "",
@@ -248,8 +375,9 @@ export async function readTvConfig(
   if (error || !data) {
     return {
       ...DEFAULT_TV_CONFIG,
+      brandLogo: { ...DEFAULT_TV_BRAND_LOGO },
       ticker: { ...DEFAULT_TV_TICKER },
-      frame: { ...DEFAULT_TV_FRAME },
+      frame: { ...DEFAULT_TV_FRAME, slots: [] },
       slides: [],
     };
   }
@@ -258,8 +386,9 @@ export async function readTvConfig(
   } catch {
     return {
       ...DEFAULT_TV_CONFIG,
+      brandLogo: { ...DEFAULT_TV_BRAND_LOGO },
       ticker: { ...DEFAULT_TV_TICKER },
-      frame: { ...DEFAULT_TV_FRAME },
+      frame: { ...DEFAULT_TV_FRAME, slots: [] },
       slides: [],
     };
   }
@@ -272,10 +401,18 @@ export async function writeTvConfig(
   await ensureBucket(supabase);
   const ticker = normalizeTicker(config.ticker);
   const frame = normalizeFrame(config.frame, ticker.enabled);
+  const brandLogo = normalizeBrandLogo(config.brandLogo, config.frame);
+  const rawClockPos = String(config.clockPosition || "top-right") as TvClockPosition;
+  const clockPosition: TvClockPosition = VALID_CLOCK_POSITIONS.has(rawClockPos)
+    ? rawClockPos
+    : "top-right";
+
   const next: TvDisplayConfig = {
     intervalSeconds: Math.max(2, Math.min(600, Number(config.intervalSeconds) || 10)),
     fitMode: config.fitMode === "cover" ? "cover" : "contain",
     showClock: Boolean(config.showClock),
+    clockPosition,
+    brandLogo,
     ticker,
     frame,
     slides: (config.slides || []).map(normalizeSlide),

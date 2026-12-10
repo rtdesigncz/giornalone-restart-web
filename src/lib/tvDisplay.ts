@@ -7,6 +7,17 @@ export type TvLayoutMode = "fullscreen" | "bar" | "l-frame";
 export type TvBarPosition = "bottom" | "top";
 export type TvSidePosition = "left" | "right";
 export type TvTickerMode = "marquee" | "static";
+export type TvClockPosition =
+  | "top-right"
+  | "top-left"
+  | "bottom-right"
+  | "bottom-left"
+  | "bar"
+  | "slot";
+
+export type TvColumnSlotType = "text" | "image" | "qr" | "clock";
+export type TvSlotSize = "sm" | "md" | "lg";
+
 export type TvTickerBadgeIcon =
   | "none"
   | "megaphone"
@@ -20,8 +31,8 @@ export type TvTickerBadgeIcon =
 
 export interface TvSlide {
   id: string;
-  type?: TvSlideType; // default "image"
-  path?: string | null; // Storage path for image/video; null for youtube
+  type?: TvSlideType;
+  path?: string | null;
   url: string;
   youtubeId?: string | null;
   name: string;
@@ -30,12 +41,12 @@ export interface TvSlide {
   createdAt: string;
 
   // Palinsesto
-  enabled?: boolean; // default true
+  enabled?: boolean;
   durationSeconds?: number | null;
-  startDate?: string | null; // YYYY-MM-DD
-  endDate?: string | null; // YYYY-MM-DD
-  startTime?: string | null; // HH:MM
-  endTime?: string | null; // HH:MM
+  startDate?: string | null;
+  endDate?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
 
   // QR Code opzionale per singola slide
   qrUrl?: string | null;
@@ -43,13 +54,44 @@ export interface TvSlide {
   qrPosition?: TvQrPosition;
 }
 
+export interface TvBrandLogoConfig {
+  url?: string | null;
+  path?: string | null;
+  enabled: boolean;
+  marginPx: number; // 0..48 (scaled proportionally in preview)
+  heightPercent: number; // 8..28 (% of column height)
+}
+
+export interface TvColumnSlot {
+  id: string;
+  type: TvColumnSlotType;
+  size: TvSlotSize; // vertical flex weight: sm=1, md=2, lg=3
+  bgColor?: string | null; // optional card background inside column
+  textColor?: string | null;
+
+  // Text slot fields
+  title?: string;
+  subtitle?: string;
+  align?: "center" | "left";
+
+  // Image slot fields
+  imageUrl?: string | null;
+  imagePath?: string | null;
+  imagePaddingPx?: number;
+
+  // QR slot fields
+  qrUrl?: string;
+  qrLabel?: string;
+  qrFollowActiveSlide?: boolean; // if true, shows active slide's QR when available
+}
+
 export interface TvTickerConfig {
   enabled: boolean;
   text: string;
   subtitle: string;
-  mode: TvTickerMode; // "marquee" (scorrevole) | "static" (titolo + sottotitolo fissi)
+  mode: TvTickerMode;
   speedSeconds: number;
-  position: TvBarPosition; // "bottom" | "top"
+  position: TvBarPosition;
   bgColor: string;
   textColor: string;
   badgeBgColor: string;
@@ -60,25 +102,26 @@ export interface TvTickerConfig {
 }
 
 export interface TvFrameConfig {
-  mode: TvLayoutMode; // "fullscreen" | "bar" | "l-frame"
-  sidePosition: TvSidePosition; // "left" | "right"
-  barPosition: TvBarPosition; // "bottom" | "top"
-  sizePercent: number; // 18..28 (default 22 => 78%x78% exact 16:9 media area!)
+  mode: TvLayoutMode;
+  sidePosition: TvSidePosition;
+  barPosition: TvBarPosition;
+  sizePercent: number; // 18..28
   bgColor: string;
   textColor: string;
   accentColor: string;
 
-  // Uploadable images (support transparent PNGs!)
+  // Legacy fields (kept for backward compatibility / automatic migration)
   logoUrl?: string | null;
   logoPath?: string | null;
   sideImageUrl?: string | null;
   sideImagePath?: string | null;
-
-  // Optional side column content
   sideTitle: string;
   sideSubtitle: string;
   sideQrUrl: string;
   sideQrLabel: string;
+
+  // Variable modular column slots (displayed below the top Logo in L-frame mode)
+  slots: TvColumnSlot[];
 }
 
 export interface TvDeviceHeartbeat {
@@ -97,11 +140,21 @@ export interface TvDisplayConfig {
   intervalSeconds: number;
   fitMode: TvFitMode;
   showClock: boolean;
+  clockPosition: TvClockPosition;
+  brandLogo: TvBrandLogoConfig;
   ticker: TvTickerConfig;
   frame: TvFrameConfig;
   updatedAt: string;
   slides: TvSlide[];
 }
+
+export const DEFAULT_TV_BRAND_LOGO: TvBrandLogoConfig = {
+  url: null,
+  path: null,
+  enabled: true,
+  marginPx: 14,
+  heightPercent: 16,
+};
 
 export const DEFAULT_TV_TICKER: TvTickerConfig = {
   enabled: false,
@@ -135,12 +188,15 @@ export const DEFAULT_TV_FRAME: TvFrameConfig = {
   sideSubtitle: "",
   sideQrUrl: "",
   sideQrLabel: "",
+  slots: [],
 };
 
 export const DEFAULT_TV_CONFIG: TvDisplayConfig = {
   intervalSeconds: 10,
   fitMode: "contain",
   showClock: false,
+  clockPosition: "top-right",
+  brandLogo: DEFAULT_TV_BRAND_LOGO,
   ticker: DEFAULT_TV_TICKER,
   frame: DEFAULT_TV_FRAME,
   updatedAt: "",
@@ -148,6 +204,15 @@ export const DEFAULT_TV_CONFIG: TvDisplayConfig = {
 };
 
 export const TV_INTERVAL_PRESETS = [5, 10, 15, 30, 60] as const;
+
+export const TV_CLOCK_POSITIONS: ReadonlyArray<{ value: TvClockPosition; label: string }> = [
+  { value: "top-right", label: "In alto a destra" },
+  { value: "top-left", label: "In alto a sinistra" },
+  { value: "bottom-right", label: "In basso a destra" },
+  { value: "bottom-left", label: "In basso a sinistra" },
+  { value: "bar", label: "Nella striscia avvisi" },
+  { value: "slot", label: "In uno slot della colonna" },
+];
 
 export const TV_BADGE_ICONS: ReadonlyArray<{ value: TvTickerBadgeIcon; label: string }> = [
   { value: "none", label: "Nessuna icona" },

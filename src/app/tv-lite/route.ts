@@ -15,7 +15,6 @@ function escapeHtml(s: string): string {
 }
 
 // Pure HTML5 + legacy ES5 Smart TV page (zero React, zero modern JS)
-// Supports Fullscreen, Non-overlapping Bar, and L-Frame layouts on old TV browsers.
 export async function GET() {
   try {
     const supabase = getAdminClient();
@@ -36,13 +35,17 @@ export async function GET() {
 
     const frame = config.frame;
     const ticker = config.ticker;
+    const brandLogo = config.brandLogo;
+    const logoPath = brandLogo?.enabled !== false ? brandLogo?.path || frame?.logoPath || null : null;
+    const logoMargin = Math.max(0, Math.min(48, brandLogo?.marginPx ?? 14));
+    const logoHeightPct = Math.max(8, Math.min(28, brandLogo?.heightPercent ?? 16));
+
     const mode = frame?.mode || "fullscreen";
     const s = Math.max(16, Math.min(30, frame?.sizePercent || 22));
     const m = 100 - s;
     const sideLeft = frame?.sidePosition !== "right";
     const barBottom = frame?.barPosition !== "top";
 
-    // Calculate non-overlapping media box coordinates
     let mediaBoxStyle = "position:fixed;top:0;left:0;width:100%;height:100%;background:#000;overflow:hidden;";
     if (mode === "bar") {
       mediaBoxStyle = barBottom
@@ -92,6 +95,7 @@ export async function GET() {
             ticker.textColor
           )};">${escapeHtml(ticker.text)}</marquee>`;
 
+    const showClockInBar = config.showClock && config.clockPosition === "bar";
     let extraLayoutHtml = "";
 
     if (mode === "bar") {
@@ -101,9 +105,9 @@ export async function GET() {
       )};overflow:hidden;">
         <table width="100%" height="100%" cellpadding="0" cellspacing="0" border="0"><tr>
           ${
-            frame.logoPath
-              ? `<td style="width:1%;white-space:nowrap;padding:6px 12px;"><img src="/tv-lite/img?p=${encodeURIComponent(
-                  frame.logoPath
+            logoPath
+              ? `<td style="width:1%;white-space:nowrap;padding:4px ${logoMargin}px;"><img src="/tv-lite/img?p=${encodeURIComponent(
+                  logoPath
                 )}" style="max-height:48px;width:auto;border:0;" /></td>`
               : ""
           }
@@ -120,8 +124,8 @@ export async function GET() {
           }
           <td style="vertical-align:middle;">${barContentHtml}</td>
           ${
-            config.showClock
-              ? `<td id="tv-clock" style="width:1%;white-space:nowrap;padding:0 18px;font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:bold;color:${escapeHtml(
+            showClockInBar
+              ? `<td class="tv-clock-el" style="width:1%;white-space:nowrap;padding:0 18px;font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:bold;color:${escapeHtml(
                   ticker.textColor
                 )};"></td>`
               : ""
@@ -131,51 +135,44 @@ export async function GET() {
     } else if (mode === "l-frame") {
       const sideLeftProp = sideLeft ? "left:0;" : `left:${m}%;`;
       const barLeftProp = sideLeft ? `left:${s}%;` : "left:0;";
-      const sideTopProp = barBottom ? "top:0;" : `top:${s}%;`;
       const barTopProp = barBottom ? `top:${m}%;` : "top:0;";
 
-      extraLayoutHtml = `
-      <div style="position:fixed;${sideTopProp}${sideLeftProp}width:${s}%;height:${m}%;background:${escapeHtml(
-        frame.bgColor
-      )};color:${escapeHtml(frame.textColor)};font-family:Arial,Helvetica,sans-serif;text-align:center;overflow:hidden;">
-        ${
-          frame.sideImagePath
-            ? `<img src="/tv-lite/img?p=${encodeURIComponent(
-                frame.sideImagePath
-              )}" style="max-width:90%;max-height:70%;margin:12px auto;display:block;border:0;" />`
-            : ""
-        }
-        ${
-          frame.sideTitle
-            ? `<div style="font-size:20px;font-weight:bold;padding:8px 12px 2px;">${escapeHtml(
-                frame.sideTitle
-              )}</div>`
-            : ""
-        }
-        ${
-          frame.sideSubtitle
-            ? `<div style="font-size:13px;padding:0 12px;opacity:0.85;">${escapeHtml(
-                frame.sideSubtitle
-              )}</div>`
-            : ""
-        }
-      </div>
-      <div style="position:fixed;${barTopProp}${sideLeftProp}width:${s}%;height:${s}%;background:${escapeHtml(
-        frame.bgColor
-      )};text-align:center;overflow:hidden;">
-        <table width="100%" height="100%" cellpadding="8" cellspacing="0" border="0"><tr><td align="center" valign="middle">
-          ${
-            frame.logoPath
-              ? `<img src="/tv-lite/img?p=${encodeURIComponent(
-                  frame.logoPath
-                )}" style="max-width:90%;max-height:90%;border:0;" />`
-              : config.showClock
-                ? `<div id="tv-clock" style="font-family:Arial,Helvetica,sans-serif;font-size:26px;font-weight:bold;color:${escapeHtml(
-                    frame.textColor
-                  )};"></div>`
-                : ""
+      const slotsHtml = (frame.slots || [])
+        .map((sl) => {
+          const bg = sl.bgColor ? `background:${escapeHtml(sl.bgColor)};border-radius:10px;` : "";
+          const tc = escapeHtml(sl.textColor || frame.textColor);
+          if (sl.type === "image" && sl.imagePath) {
+            return `<div style="padding:8px;text-align:center;${bg}"><img src="/tv-lite/img?p=${encodeURIComponent(
+              sl.imagePath
+            )}" style="max-width:90%;max-height:180px;border:0;" /></div>`;
           }
-        </td></tr></table>
+          if (sl.type === "clock") {
+            return `<div style="padding:12px;text-align:center;${bg}"><div class="tv-clock-el" style="font-size:28px;font-weight:bold;color:${tc};"></div></div>`;
+          }
+          if (sl.type === "text" && (sl.title || sl.subtitle)) {
+            return `<div style="padding:10px 12px;text-align:${sl.align === "left" ? "left" : "center"};color:${tc};${bg}">
+              ${sl.title ? `<div style="font-size:18px;font-weight:bold;">${escapeHtml(sl.title)}</div>` : ""}
+              ${sl.subtitle ? `<div style="font-size:13px;opacity:0.85;margin-top:4px;">${escapeHtml(sl.subtitle)}</div>` : ""}
+            </div>`;
+          }
+          return "";
+        })
+        .join("");
+
+      extraLayoutHtml = `
+      <div style="position:fixed;top:0;${sideLeftProp}width:${s}%;height:100%;background:${escapeHtml(
+        frame.bgColor
+      )};color:${escapeHtml(frame.textColor)};font-family:Arial,Helvetica,sans-serif;overflow:hidden;box-sizing:border-box;">
+        ${
+          logoPath
+            ? `<div style="height:${logoHeightPct}%;padding:${logoMargin}px;box-sizing:border-box;text-align:center;">
+                <img src="/tv-lite/img?p=${encodeURIComponent(
+                  logoPath
+                )}" style="max-width:100%;max-height:100%;border:0;" />
+              </div>`
+            : ""
+        }
+        <div style="padding:8px 12px;">${slotsHtml}</div>
       </div>
       <div style="position:fixed;${barTopProp}${barLeftProp}width:${m}%;height:${s}%;background:${escapeHtml(
         ticker.bgColor
@@ -193,10 +190,31 @@ export async function GET() {
               : ""
           }
           <td style="vertical-align:middle;">${barContentHtml}</td>
+          ${
+            showClockInBar
+              ? `<td class="tv-clock-el" style="width:1%;white-space:nowrap;padding:0 18px;font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:bold;color:${escapeHtml(
+                  ticker.textColor
+                )};"></td>`
+              : ""
+          }
         </tr></table>
       </div>`;
-    } else if (config.showClock) {
-      extraLayoutHtml = `<div id="tv-clock" style="position:fixed;top:16px;right:16px;z-index:20;background:#000000;background:rgba(0,0,0,0.7);color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:bold;padding:8px 14px;border-radius:10px;border:1px solid #334155;"></div>`;
+    }
+
+    // Corner clock if configured
+    if (
+      config.showClock &&
+      ["top-right", "top-left", "bottom-right", "bottom-left"].includes(config.clockPosition)
+    ) {
+      const posCss =
+        config.clockPosition === "top-left"
+          ? "top:16px;left:16px;"
+          : config.clockPosition === "bottom-right"
+            ? "bottom:16px;right:16px;"
+            : config.clockPosition === "bottom-left"
+              ? "bottom:16px;left:16px;"
+              : "top:16px;right:16px;";
+      extraLayoutHtml += `<div class="tv-clock-el" style="position:fixed;${posCss}z-index:30;background:#000000;background:rgba(0,0,0,0.7);color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:bold;padding:8px 14px;border-radius:10px;border:1px solid #334155;"></div>`;
     }
 
     const scriptHtml = `<script type="text/javascript">
@@ -218,12 +236,13 @@ export async function GET() {
   if (total > 1) {
     setTimeout(nextSlide, durations[0] || fallbackMs);
   }
-  var clk = document.getElementById("tv-clock");
-  if (clk) {
+  var clks = document.getElementsByClassName ? document.getElementsByClassName("tv-clock-el") : [];
+  if (clks.length > 0) {
     function pad(n) { return n < 10 ? "0" + n : "" + n; }
     function tick() {
       var d = new Date();
-      clk.innerHTML = pad(d.getHours()) + ":" + pad(d.getMinutes());
+      var txt = pad(d.getHours()) + ":" + pad(d.getMinutes());
+      for (var i = 0; i < clks.length; i++) clks[i].innerHTML = txt;
     }
     tick();
     setInterval(tick, 10000);

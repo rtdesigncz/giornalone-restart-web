@@ -13,9 +13,12 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  TvClockPosition,
+  TvColumnSlot,
   TvDisplayConfig,
   TvQrPosition,
   TvSlide,
+  TvSlotSize,
   TvTickerBadgeIcon,
   getSlideType,
   getYouTubeThumbnail,
@@ -60,6 +63,27 @@ function formatClockIT(date: Date): { time: string; day: string } {
   };
 }
 
+function slotFlexWeight(size: TvSlotSize): number {
+  if (size === "sm") return 1;
+  if (size === "lg") return 3;
+  return 2;
+}
+
+function cornerPositionClass(pos: TvClockPosition | TvQrPosition, isPreview: boolean): string {
+  const pad = isPreview ? "2" : "5";
+  switch (pos) {
+    case "top-left":
+      return `top-${pad} left-${pad}`;
+    case "bottom-right":
+      return `bottom-${pad} right-${pad}`;
+    case "bottom-left":
+      return `bottom-${pad} left-${pad}`;
+    case "top-right":
+    default:
+      return `top-${pad} right-${pad}`;
+  }
+}
+
 interface TvStageRendererProps {
   config: TvDisplayConfig;
   activeSlides: TvSlide[];
@@ -88,8 +112,15 @@ export default function TvStageRenderer({
 
   const frame = config.frame;
   const ticker = config.ticker;
+  const brandLogo = config.brandLogo;
   const layoutMode = frame?.mode || "fullscreen";
   const clockData = formatClockIT(now);
+  const clockPos: TvClockPosition = config.clockPosition || "top-right";
+
+  const logoUrl = brandLogo?.enabled !== false ? brandLogo?.url || frame?.logoUrl || null : null;
+  const logoMarginPx = Math.max(0, Math.min(48, brandLogo?.marginPx ?? 14));
+  const scaledLogoMargin = isPreview ? Math.round(logoMarginPx * 0.35) : logoMarginPx;
+  const logoHeightPct = Math.max(8, Math.min(28, brandLogo?.heightPercent ?? 16));
 
   const tickerText = (ticker?.text || "").trim();
   const tickerSubtitle = (ticker?.subtitle || "").trim();
@@ -98,108 +129,166 @@ export default function TvStageRenderer({
     ticker?.showBadge !== false &&
     (ticker?.badgeIcon !== "none" || Boolean((ticker?.badgeText || "").trim()));
 
-  // Media box (always preserves exact aspect ratio; never covered when bar or l-frame is active)
-  const renderMediaCanvas = () => {
-    if (activeSlides.length === 0) {
-      if (!loaded) return null;
-      return (
-        <div className="w-full h-full flex flex-col items-center justify-center text-center px-6 text-white/80 bg-black">
-          <div
-            className={`${
-              isPreview ? "w-8 h-8 rounded-lg mb-2" : "w-16 h-16 rounded-2xl mb-4"
-            } bg-white/10 border border-white/15 flex items-center justify-center`}
-          >
-            <Tv className={isPreview ? "w-4 h-4 text-cyan-400" : "w-8 h-8 text-cyan-400"} />
-          </div>
-          <p className={isPreview ? "text-[11px] font-bold text-white" : "text-2xl font-bold text-white"}>
-            Restart Fitness Club — TV
-          </p>
-          {!isPreview && (
-            <p className="text-sm text-white/60 mt-2 max-w-md leading-relaxed">
-              {config.slides.length > 0
-                ? "Nessun contenuto attivo in questa fascia oraria o data."
-                : "Carica immagini o video da Impostazioni → Schermo Smart TV."}
+  const isCornerClock =
+    config.showClock &&
+    (clockPos === "top-right" ||
+      clockPos === "top-left" ||
+      clockPos === "bottom-right" ||
+      clockPos === "bottom-left");
+
+  // Media box (always preserves exact aspect ratio; never distorted)
+  const renderMediaCanvas = (allowCornerClock: boolean, allowSlideQrOverlay: boolean) => {
+    const qrUrl = allowSlideQrOverlay ? (activeSlide?.qrUrl || "").trim() : "";
+    const qrPos: TvQrPosition = activeSlide?.qrPosition || "bottom-right";
+
+    const mediaContent =
+      activeSlides.length === 0 ? (
+        loaded ? (
+          <div className="w-full h-full flex flex-col items-center justify-center text-center px-6 text-white/80 bg-black">
+            <div
+              className={`${
+                isPreview ? "w-8 h-8 rounded-lg mb-2" : "w-16 h-16 rounded-2xl mb-4"
+              } bg-white/10 border border-white/15 flex items-center justify-center`}
+            >
+              <Tv className={isPreview ? "w-4 h-4 text-cyan-400" : "w-8 h-8 text-cyan-400"} />
+            </div>
+            <p className={isPreview ? "text-[11px] font-bold text-white" : "text-2xl font-bold text-white"}>
+              Restart Fitness Club — TV
             </p>
+            {!isPreview && (
+              <p className="text-sm text-white/60 mt-2 max-w-md leading-relaxed">
+                {config.slides.length > 0
+                  ? "Nessun contenuto attivo in questa fascia oraria o data."
+                  : "Carica immagini o video da Impostazioni → Schermo Smart TV."}
+              </p>
+            )}
+          </div>
+        ) : null
+      ) : (
+        <>
+          {activeSlides.map((slide, idx) => {
+            if (getSlideType(slide) !== "image") return null;
+            const isActive = idx === safeIndex;
+            return (
+              <img
+                key={slide.id}
+                src={slide.url}
+                alt={slide.name}
+                draggable={false}
+                className={`absolute inset-0 w-full h-full ${fitClass} ${
+                  activeSlides.length > 1 && !isPreview
+                    ? "transition-opacity duration-700 ease-in-out"
+                    : ""
+                } ${isActive ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"}`}
+              />
+            );
+          })}
+
+          {activeSlide && activeSlideType === "video" && (
+            <video
+              key={`${activeSlide.id}_${safeIndex}`}
+              src={activeSlide.url}
+              autoPlay={!isPreview}
+              muted
+              playsInline
+              loop={isSingle}
+              onEnded={() => {
+                if (!isPreview && !isSingle && onAdvanceSlide) onAdvanceSlide();
+              }}
+              onError={() => {
+                if (!isPreview && !isSingle && onAdvanceSlide) {
+                  setTimeout(onAdvanceSlide, 2000);
+                }
+              }}
+              className={`absolute inset-0 w-full h-full z-10 ${fitClass}`}
+            />
           )}
-        </div>
+
+          {activeSlide && activeSlideType === "youtube" && activeSlide.youtubeId && (
+            isPreview ? (
+              <img
+                src={getYouTubeThumbnail(activeSlide.youtubeId)}
+                alt={activeSlide.name}
+                className="absolute inset-0 w-full h-full object-cover z-10"
+              />
+            ) : (
+              <iframe
+                ref={ytIframeRef}
+                key={`${activeSlide.id}_${safeIndex}`}
+                src={`https://www.youtube.com/embed/${encodeURIComponent(
+                  activeSlide.youtubeId
+                )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&iv_load_policy=3&loop=${
+                  isSingle ? 1 : 0
+                }&playlist=${encodeURIComponent(activeSlide.youtubeId)}`}
+                title={activeSlide.name}
+                allow="autoplay; encrypted-media; fullscreen"
+                allowFullScreen
+                onLoad={() => {
+                  try {
+                    ytIframeRef?.current?.contentWindow?.postMessage(
+                      JSON.stringify({ event: "listening" }),
+                      "*"
+                    );
+                  } catch {
+                    // Ignore cross-origin
+                  }
+                }}
+                className="absolute inset-0 w-full h-full z-10 border-0 pointer-events-none"
+              />
+            )
+          )}
+        </>
       );
-    }
+
+    // Avoid overlap if corner clock & slide QR are in the exact same corner
+    const resolvedClockPos: TvClockPosition =
+      qrUrl && clockPos === qrPos
+        ? clockPos === "top-right"
+          ? "top-left"
+          : "top-right"
+        : clockPos;
 
     return (
       <div className="relative w-full h-full bg-black overflow-hidden">
-        {/* Images */}
-        {activeSlides.map((slide, idx) => {
-          if (getSlideType(slide) !== "image") return null;
-          const isActive = idx === safeIndex;
-          return (
-            <img
-              key={slide.id}
-              src={slide.url}
-              alt={slide.name}
-              draggable={false}
-              className={`absolute inset-0 w-full h-full ${fitClass} ${
-                activeSlides.length > 1 && !isPreview
-                  ? "transition-opacity duration-700 ease-in-out"
-                  : ""
-              } ${isActive ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"}`}
-            />
-          );
-        })}
+        {mediaContent}
 
-        {/* Video MP4 */}
-        {activeSlide && activeSlideType === "video" && (
-          <video
-            key={`${activeSlide.id}_${safeIndex}`}
-            src={activeSlide.url}
-            autoPlay={!isPreview}
-            muted
-            playsInline
-            loop={isSingle}
-            onEnded={() => {
-              if (!isPreview && !isSingle && onAdvanceSlide) onAdvanceSlide();
-            }}
-            onError={() => {
-              if (!isPreview && !isSingle && onAdvanceSlide) {
-                setTimeout(onAdvanceSlide, 2000);
-              }
-            }}
-            className={`absolute inset-0 w-full h-full z-10 ${fitClass}`}
-          />
+        {allowCornerClock && isCornerClock && (
+          <div
+            className={`absolute ${cornerPositionClass(
+              resolvedClockPos,
+              isPreview
+            )} z-20 rounded-2xl bg-black/65 border border-white/15 backdrop-blur-md text-white shadow-xl pointer-events-none flex items-baseline gap-2 ${
+              isPreview ? "px-2 py-1" : "px-4 py-2"
+            }`}
+          >
+            <span
+              className={`font-black tracking-tight tabular-nums leading-none ${
+                isPreview ? "text-xs" : "text-2xl"
+              }`}
+            >
+              {clockData.time}
+            </span>
+            <span
+              className={`font-bold uppercase tracking-wider text-cyan-300 ${
+                isPreview ? "text-[7px]" : "text-xs"
+              }`}
+            >
+              {clockData.day}
+            </span>
+          </div>
         )}
 
-        {/* YouTube Video */}
-        {activeSlide && activeSlideType === "youtube" && activeSlide.youtubeId && (
-          isPreview ? (
-            <img
-              src={getYouTubeThumbnail(activeSlide.youtubeId)}
-              alt={activeSlide.name}
-              className="absolute inset-0 w-full h-full object-cover z-10"
+        {qrUrl && (
+          <div
+            className={`absolute ${cornerPositionClass(qrPos, isPreview)} z-20 pointer-events-none`}
+          >
+            <TvQrBadge
+              url={qrUrl}
+              label={activeSlide?.qrLabel}
+              size={isPreview ? 42 : 112}
+              compact={isPreview}
             />
-          ) : (
-            <iframe
-              ref={ytIframeRef}
-              key={`${activeSlide.id}_${safeIndex}`}
-              src={`https://www.youtube.com/embed/${encodeURIComponent(
-                activeSlide.youtubeId
-              )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&iv_load_policy=3&loop=${
-                isSingle ? 1 : 0
-              }&playlist=${encodeURIComponent(activeSlide.youtubeId)}`}
-              title={activeSlide.name}
-              allow="autoplay; encrypted-media; fullscreen"
-              allowFullScreen
-              onLoad={() => {
-                try {
-                  ytIframeRef?.current?.contentWindow?.postMessage(
-                    JSON.stringify({ event: "listening" }),
-                    "*"
-                  );
-                } catch {
-                  // Ignore cross-origin
-                }
-              }}
-              className="absolute inset-0 w-full h-full z-10 border-0 pointer-events-none"
-            />
-          )
+          </div>
         )}
       </div>
     );
@@ -211,6 +300,7 @@ export default function TvStageRenderer({
     const isStatic = ticker?.mode === "static";
     const repeats = Math.max(2, Math.min(8, Math.ceil(90 / Math.max(10, cleanText.length || 15))));
     const items = Array.from({ length: repeats });
+    const showClockInBar = config.showClock && clockPos === "bar";
 
     return (
       <div
@@ -220,15 +310,14 @@ export default function TvStageRenderer({
           color: ticker?.textColor || "#ffffff",
         }}
       >
-        {/* Optional Logo on the left when in "bar" mode (in L-frame logo goes in the L corner!) */}
-        {!inLFrame && frame?.logoUrl && (
+        {/* In "bar" mode only, show persistent brand logo on the left with its configured margin */}
+        {!inLFrame && logoUrl && (
           <div
-            className={`shrink-0 h-full flex items-center justify-center ${
-              isPreview ? "px-2 py-1" : "px-4 py-1.5"
-            }`}
+            className="shrink-0 h-full flex items-center justify-center"
+            style={{ padding: `${Math.max(2, Math.round(scaledLogoMargin * 0.4))}px ${Math.max(6, scaledLogoMargin)}px` }}
           >
             <img
-              src={frame.logoUrl}
+              src={logoUrl}
               alt="Logo"
               className="max-h-full w-auto object-contain block"
               draggable={false}
@@ -236,7 +325,7 @@ export default function TvStageRenderer({
           </div>
         )}
 
-        {/* Customizable Badge (icon + optional custom label) */}
+        {/* Customizable Badge */}
         {showBadge && (
           <div
             className={`shrink-0 h-full flex items-center justify-center gap-2 font-black uppercase tracking-wider ${
@@ -252,13 +341,13 @@ export default function TvStageRenderer({
           </div>
         )}
 
-        {/* Main Bar Content: Static Headline+Subtitle OR Smooth Marquee */}
+        {/* Main Bar Content */}
         <div className="flex-1 h-full overflow-hidden relative flex items-center min-w-0">
           {isStatic ? (
             <div
               className={`w-full flex flex-col justify-center ${
-                inLFrame ? "px-5" : "px-4"
-              } ${isPreview ? "px-2.5" : ""}`}
+                isPreview ? "px-2.5" : inLFrame ? "px-6" : "px-5"
+              }`}
             >
               {cleanText && (
                 <div
@@ -329,8 +418,8 @@ export default function TvStageRenderer({
           ) : null}
         </div>
 
-        {/* Clock embedded cleanly inside the bar (in "bar" mode, never covering image) */}
-        {!inLFrame && config.showClock && (
+        {/* Clock inside horizontal bar (when clockPosition === "bar") */}
+        {showClockInBar && (
           <div
             className={`shrink-0 h-full flex items-center gap-2 border-l border-white/15 ${
               isPreview ? "px-2" : "px-5"
@@ -356,7 +445,128 @@ export default function TvStageRenderer({
     );
   };
 
-  // --- MODE 3: L-FRAME (Exact 16:9 media canvas + side column + corner logo + horizontal bar) ---
+  // Render a single modular column slot (Text / Image / QR / Clock)
+  const renderColumnSlot = (slot: TvColumnSlot) => {
+    const flexGrow = slotFlexWeight(slot.size);
+    const hasCustomBg = Boolean(slot.bgColor);
+    const slotTextColor = slot.textColor || frame?.textColor || "#ffffff";
+
+    return (
+      <div
+        key={slot.id}
+        style={{
+          flexGrow,
+          flexBasis: 0,
+          backgroundColor: slot.bgColor || "transparent",
+          color: slotTextColor,
+        }}
+        className={`w-full min-h-0 overflow-hidden flex flex-col items-center justify-center ${
+          hasCustomBg ? (isPreview ? "rounded-lg p-1.5" : "rounded-2xl p-4") : isPreview ? "px-1.5 py-1" : "px-4 py-2"
+        }`}
+      >
+        {slot.type === "text" && (
+          <div
+            className={`w-full ${
+              slot.align === "left" ? "text-left" : "text-center"
+            } overflow-hidden`}
+          >
+            {slot.title?.trim() && (
+              <div
+                className={`font-black leading-tight tracking-tight break-words ${
+                  isPreview ? "text-[10px]" : "text-xl xl:text-2xl"
+                }`}
+              >
+                {slot.title.trim()}
+              </div>
+            )}
+            {slot.subtitle?.trim() && (
+              <div
+                className={`font-semibold opacity-85 leading-snug break-words ${
+                  isPreview ? "text-[8px] mt-0.5" : "text-sm xl:text-base mt-1.5"
+                }`}
+              >
+                {slot.subtitle.trim()}
+              </div>
+            )}
+            {isPreview && !slot.title?.trim() && !slot.subtitle?.trim() && (
+              <span className="opacity-45 text-[8px] font-bold uppercase">Slot Testo</span>
+            )}
+          </div>
+        )}
+
+        {slot.type === "image" && (
+          slot.imageUrl ? (
+            <div
+              className="w-full h-full flex items-center justify-center overflow-hidden"
+              style={{
+                padding: isPreview
+                  ? Math.round((slot.imagePaddingPx ?? 6) * 0.35)
+                  : slot.imagePaddingPx ?? 6,
+              }}
+            >
+              <img
+                src={slot.imageUrl}
+                alt="Immagine slot"
+                className="max-w-full max-h-full object-contain block"
+                draggable={false}
+              />
+            </div>
+          ) : isPreview ? (
+            <span className="opacity-45 text-[8px] font-bold uppercase">Slot Immagine</span>
+          ) : null
+        )}
+
+        {slot.type === "qr" && (() => {
+          const effectiveUrl = slot.qrFollowActiveSlide
+            ? (activeSlide?.qrUrl || slot.qrUrl || "").trim()
+            : (slot.qrUrl || "").trim();
+          const effectiveLabel = slot.qrFollowActiveSlide && activeSlide?.qrUrl
+            ? activeSlide.qrLabel
+            : slot.qrLabel;
+
+          if (!effectiveUrl) {
+            return isPreview ? (
+              <span className="opacity-45 text-[8px] font-bold uppercase">Slot QR Code</span>
+            ) : null;
+          }
+
+          return (
+            <TvQrBadge
+              url={effectiveUrl}
+              label={effectiveLabel}
+              size={isPreview ? (slot.size === "sm" ? 32 : 44) : slot.size === "sm" ? 84 : slot.size === "lg" ? 132 : 108}
+              compact={isPreview}
+            />
+          );
+        })()}
+
+        {slot.type === "clock" && (
+          <div className="text-center">
+            <div
+              className={`font-black tabular-nums leading-none ${
+                isPreview
+                  ? "text-xs"
+                  : slot.size === "lg"
+                    ? "text-4xl xl:text-5xl"
+                    : "text-3xl xl:text-4xl"
+              }`}
+            >
+              {clockData.time}
+            </div>
+            <div
+              className={`font-bold uppercase tracking-wider opacity-80 ${
+                isPreview ? "text-[7px] mt-0.5" : "text-xs xl:text-sm mt-1.5"
+              }`}
+            >
+              {clockData.day}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // --- MODE 3: L-FRAME (Full-height column with TOP LOGO + Variable Slots | Exact 16:9 Media + Bar) ---
   if (layoutMode === "l-frame") {
     const s = Math.max(16, Math.min(30, frame?.sizePercent || 22));
     const m = 100 - s;
@@ -371,14 +581,9 @@ export default function TvStageRenderer({
     const mediaRow = barBottom ? 1 : 2;
     const barRow = barBottom ? 2 : 1;
 
-    // QR Code shown inside the side column (slide's QR has priority, fallback to frame's global QR)
-    const effectiveQrUrl = (activeSlide?.qrUrl || frame?.sideQrUrl || "").trim();
-    const effectiveQrLabel = activeSlide?.qrUrl
-      ? activeSlide.qrLabel
-      : frame?.sideQrLabel || "";
-
-    const hasSideImage = Boolean(frame?.sideImageUrl);
-    const hasSideText = Boolean(frame?.sideTitle?.trim() || frame?.sideSubtitle?.trim());
+    const slots = frame?.slots || [];
+    const hasClockSlot = slots.some((sl) => sl.type === "clock");
+    const hasFollowQrSlot = slots.some((sl) => sl.type === "qr" && sl.qrFollowActiveSlide);
 
     return (
       <div
@@ -401,149 +606,78 @@ export default function TvStageRenderer({
           style={{ gridColumn: mediaCol, gridRow: mediaRow }}
           className="w-full h-full overflow-hidden relative bg-black"
         >
-          {renderMediaCanvas()}
+          {renderMediaCanvas(true, !hasFollowQrSlot)}
         </div>
 
-        {/* 2. SIDE COLUMN CELL (S% x M%) */}
+        {/* 2. FULL-HEIGHT SIDE COLUMN (S% x 100%): TOP PERSISTENT LOGO + MODULAR SLOTS */}
         <div
           style={{
             gridColumn: sideCol,
-            gridRow: mediaRow,
+            gridRow: "1 / 3",
             backgroundColor: frame?.bgColor || "#0f172a",
             color: frame?.textColor || "#ffffff",
           }}
-          className={`w-full h-full overflow-hidden flex flex-col items-center justify-between ${
-            isPreview ? "p-2 gap-1.5" : "p-5 gap-4"
-          }`}
+          className="w-full h-full overflow-hidden flex flex-col"
         >
-          {/* Clock in side column (if logo is taking the corner) */}
-          {config.showClock && frame?.logoUrl && (
+          {/* TOP LOGO (persistent, with configurable margin!) */}
+          {logoUrl && (
             <div
-              className={`w-full text-center shrink-0 rounded-xl bg-black/15 ${
-                isPreview ? "py-1 px-1.5" : "py-2.5 px-3"
-              }`}
+              className="w-full shrink-0 flex items-center justify-center overflow-hidden"
+              style={{
+                height: `${logoHeightPct}%`,
+                padding: `${scaledLogoMargin}px`,
+              }}
             >
-              <div
-                className={`font-black tabular-nums leading-none ${
-                  isPreview ? "text-xs" : "text-3xl xl:text-4xl"
-                }`}
-              >
-                {clockData.time}
-              </div>
-              <div
-                className={`font-bold uppercase tracking-wider opacity-80 ${
-                  isPreview ? "text-[7px] mt-0.5" : "text-xs mt-1"
-                }`}
-              >
-                {clockData.day}
-              </div>
-            </div>
-          )}
-
-          {/* Custom Side Vertical Image (PNG/JPG) */}
-          {hasSideImage && frame?.sideImageUrl && (
-            <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
               <img
-                src={frame.sideImageUrl}
-                alt="Grafica laterale"
+                src={logoUrl}
+                alt="Logo"
                 className="max-w-full max-h-full object-contain block"
                 draggable={false}
               />
             </div>
           )}
 
-          {/* Optional Side Text */}
-          {hasSideText && (
-            <div
-              className={`w-full text-center shrink-0 ${
-                !hasSideImage && !effectiveQrUrl ? "my-auto" : ""
-              }`}
-            >
-              {frame?.sideTitle?.trim() && (
-                <div
-                  className={`font-black leading-tight tracking-tight ${
-                    isPreview ? "text-[10px]" : "text-xl xl:text-2xl"
-                  }`}
-                >
-                  {frame.sideTitle.trim()}
-                </div>
-              )}
-              {frame?.sideSubtitle?.trim() && (
-                <div
-                  className={`font-semibold opacity-85 leading-snug ${
-                    isPreview ? "text-[8px] mt-0.5" : "text-sm mt-1.5"
-                  }`}
-                >
-                  {frame.sideSubtitle.trim()}
-                </div>
-              )}
-            </div>
-          )}
+          {/* MODULAR VARIABLE SLOTS */}
+          <div
+            className={`flex-1 min-h-0 w-full flex flex-col overflow-hidden ${
+              isPreview ? "gap-1.5 px-1.5 pb-1.5" : "gap-3 px-4 pb-4"
+            } ${!logoUrl ? (isPreview ? "pt-1.5" : "pt-4") : ""}`}
+          >
+            {slots.length > 0 ? (
+              slots.map((slot) => renderColumnSlot(slot))
+            ) : isPreview ? (
+              <div className="flex-1 flex items-center justify-center text-center opacity-45 text-[8px] font-bold uppercase tracking-wider px-2 border border-dashed border-current rounded-lg">
+                Aggiungi slot alla colonna
+              </div>
+            ) : null}
 
-          {/* Optional QR Code inside the Side Column (zero overlap on media!) */}
-          {effectiveQrUrl && (
-            <div className={`shrink-0 ${!hasSideImage && !hasSideText ? "my-auto" : ""}`}>
-              <TvQrBadge
-                url={effectiveQrUrl}
-                label={effectiveQrLabel}
-                size={isPreview ? 46 : 112}
-                compact={isPreview}
-              />
-            </div>
-          )}
-
-          {/* Empty state hint only in preview */}
-          {isPreview && !hasSideImage && !hasSideText && !effectiveQrUrl && !(config.showClock && frame?.logoUrl) && (
-            <div className="my-auto text-center opacity-50 text-[8px] font-bold uppercase tracking-wider px-1">
-              Spazio laterale
-            </div>
-          )}
-        </div>
-
-        {/* 3. CORNER CELL OF THE L (S% x S%) — Editable Logo PNG (or Clock fallback) */}
-        <div
-          style={{
-            gridColumn: sideCol,
-            gridRow: barRow,
-            backgroundColor: frame?.bgColor || "#0f172a",
-            color: frame?.textColor || "#ffffff",
-          }}
-          className={`w-full h-full overflow-hidden flex items-center justify-center ${
-            isPreview ? "p-1.5" : "p-4"
-          }`}
-        >
-          {frame?.logoUrl ? (
-            <img
-              src={frame.logoUrl}
-              alt="Logo"
-              className="max-w-full max-h-full object-contain block"
-              draggable={false}
-            />
-          ) : config.showClock ? (
-            <div className="text-center">
+            {/* Fallback clock at bottom of column if user picked clockPosition="slot" without adding a clock slot yet */}
+            {config.showClock && clockPos === "slot" && !hasClockSlot && (
               <div
-                className={`font-black tabular-nums leading-none ${
-                  isPreview ? "text-xs" : "text-3xl xl:text-4xl"
+                className={`shrink-0 text-center rounded-xl bg-black/15 ${
+                  isPreview ? "py-1 px-1.5" : "py-3 px-3"
                 }`}
               >
-                {clockData.time}
+                <div
+                  className={`font-black tabular-nums leading-none ${
+                    isPreview ? "text-xs" : "text-3xl"
+                  }`}
+                >
+                  {clockData.time}
+                </div>
+                <div
+                  className={`font-bold uppercase tracking-wider opacity-80 ${
+                    isPreview ? "text-[7px] mt-0.5" : "text-xs mt-1"
+                  }`}
+                >
+                  {clockData.day}
+                </div>
               </div>
-              <div
-                className={`font-bold uppercase tracking-wider opacity-80 ${
-                  isPreview ? "text-[7px] mt-0.5" : "text-xs mt-1"
-                }`}
-              >
-                {clockData.day}
-              </div>
-            </div>
-          ) : isPreview ? (
-            <span className="opacity-45 text-[8px] font-bold uppercase tracking-wider text-center">
-              Logo PNG
-            </span>
-          ) : null}
+            )}
+          </div>
         </div>
 
-        {/* 4. HORIZONTAL BAR CELL (M% x S%) */}
+        {/* 3. HORIZONTAL BAR CELL (M% x S%) */}
         <div
           style={{ gridColumn: mediaCol, gridRow: barRow }}
           className="w-full h-full overflow-hidden"
@@ -557,23 +691,6 @@ export default function TvStageRenderer({
   // --- MODE 2: HORIZONTAL BAR ONLY (Non-overlapping! Image shrinks cleanly without distortion) ---
   if (layoutMode === "bar") {
     const barTop = frame?.barPosition === "top";
-    const qrUrl = (activeSlide?.qrUrl || "").trim();
-    const qrPos: TvQrPosition = activeSlide?.qrPosition || "bottom-right";
-
-    const qrPosClass = (() => {
-      switch (qrPos) {
-        case "bottom-left":
-          return isPreview ? "bottom-1.5 left-1.5" : "bottom-5 left-5";
-        case "top-right":
-          return isPreview ? "top-1.5 right-1.5" : "top-5 right-5";
-        case "top-left":
-          return isPreview ? "top-1.5 left-1.5" : "top-5 left-5";
-        case "bottom-right":
-        default:
-          return isPreview ? "bottom-1.5 right-1.5" : "bottom-5 right-5";
-      }
-    })();
-
     return (
       <div
         className={`w-full h-full flex ${barTop ? "flex-col-reverse" : "flex-col"} overflow-hidden select-none`}
@@ -586,22 +703,10 @@ export default function TvStageRenderer({
           }
         `}</style>
 
-        {/* Media Canvas — never covered by bar, preserves 16:9 ratio */}
         <div className="flex-1 min-h-0 w-full relative overflow-hidden">
-          {renderMediaCanvas()}
-          {qrUrl && (
-            <div className={`absolute ${qrPosClass} z-20 pointer-events-none`}>
-              <TvQrBadge
-                url={qrUrl}
-                label={activeSlide?.qrLabel}
-                size={isPreview ? 42 : 112}
-                compact={isPreview}
-              />
-            </div>
-          )}
+          {renderMediaCanvas(true, true)}
         </div>
 
-        {/* Dedicated Non-Overlapping Notice Bar */}
         <div className="shrink-0 w-full" style={{ height: "12%" }}>
           {renderHorizontalBar(false)}
         </div>
@@ -609,69 +714,10 @@ export default function TvStageRenderer({
     );
   }
 
-  // --- MODE 1: FULLSCREEN (Classic 100% full screen) ---
-  const qrPos: TvQrPosition = activeSlide?.qrPosition || "bottom-right";
-  const hasQr = Boolean(activeSlide?.qrUrl?.trim());
-  const clockPositionClass =
-    hasQr && qrPos === "top-right"
-      ? isPreview
-        ? "top-2 left-2"
-        : "top-5 left-5"
-      : isPreview
-        ? "top-2 right-2"
-        : "top-5 right-5";
-
-  const qrPositionClass = (() => {
-    switch (qrPos) {
-      case "bottom-left":
-        return isPreview ? "bottom-2 left-2" : "bottom-6 left-6";
-      case "top-right":
-        return isPreview ? "top-2 right-2" : "top-6 right-6";
-      case "top-left":
-        return isPreview ? "top-2 left-2" : "top-6 left-6";
-      case "bottom-right":
-      default:
-        return isPreview ? "bottom-2 right-2" : "bottom-6 right-6";
-    }
-  })();
-
+  // --- MODE 1: FULLSCREEN ---
   return (
     <div className="w-full h-full relative bg-black overflow-hidden select-none">
-      {renderMediaCanvas()}
-
-      {config.showClock && (
-        <div
-          className={`absolute ${clockPositionClass} z-20 rounded-2xl bg-black/60 border border-white/15 backdrop-blur-md text-white shadow-xl pointer-events-none flex items-baseline gap-2 ${
-            isPreview ? "px-2 py-1" : "px-4 py-2"
-          }`}
-        >
-          <span
-            className={`font-black tracking-tight tabular-nums leading-none ${
-              isPreview ? "text-xs" : "text-2xl"
-            }`}
-          >
-            {clockData.time}
-          </span>
-          <span
-            className={`font-bold uppercase tracking-wider text-cyan-300 ${
-              isPreview ? "text-[7px]" : "text-xs"
-            }`}
-          >
-            {clockData.day}
-          </span>
-        </div>
-      )}
-
-      {hasQr && activeSlide?.qrUrl && (
-        <div className={`absolute ${qrPositionClass} z-20 pointer-events-none`}>
-          <TvQrBadge
-            url={activeSlide.qrUrl}
-            label={activeSlide.qrLabel}
-            size={isPreview ? 46 : 120}
-            compact={isPreview}
-          />
-        </div>
-      )}
+      {renderMediaCanvas(true, true)}
     </div>
   );
 }

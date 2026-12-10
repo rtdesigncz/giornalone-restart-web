@@ -89,6 +89,8 @@ export default function TvDisplayPage() {
         intervalSeconds: data.intervalSeconds,
         fitMode: data.fitMode,
         showClock: data.showClock,
+        clockPosition: data.clockPosition,
+        brandLogo: data.brandLogo,
         ticker: data.ticker,
         frame: data.frame,
         slides: (data.slides || []).map((s) => ({

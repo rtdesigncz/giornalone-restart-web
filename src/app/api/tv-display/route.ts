@@ -4,13 +4,14 @@ export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import { TvFitMode, TvSlide, extractYouTubeId } from "@/lib/tvDisplay";
+import { TvClockPosition, TvFitMode, TvSlide, extractYouTubeId } from "@/lib/tvDisplay";
 import {
   ASSETS_DIR,
   BUCKET_NAME,
   ensureBucket,
   getAdminClient,
   getTvOnlineStatus,
+  normalizeBrandLogo,
   normalizeFrame,
   normalizeTicker,
   readTvConfig,
@@ -59,13 +60,6 @@ export async function GET(req: NextRequest) {
 }
 
 // POST /api/tv-display (auth required)
-// Actions:
-//  - sign-upload: signed URL for slide image/MP4
-//  - register-slide: saves slide image/video
-//  - add-youtube: saves YouTube video slide
-//  - sign-asset: signed URL for frame logo or sideImage (PNG/JPG/WebP)
-//  - set-asset: saves logo or sideImage into config.frame (deleting previous asset)
-//  - remove-asset: deletes logo or sideImage from Storage and config.frame
 export async function POST(req: NextRequest) {
   if (!isAuthed(req)) {
     return NextResponse.json({ error: "Non autorizzato" }, { status: 401 });
@@ -100,12 +94,18 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // Signed upload for brandLogo or any column slot image (supports transparent PNGs!)
     if (action === "sign-asset") {
-      const assetType = body?.assetType === "sideImage" ? "sideImage" : "logo";
+      const assetType =
+        body?.assetType === "slotImage"
+          ? "slotImage"
+          : body?.assetType === "sideImage"
+            ? "sideImage"
+            : "logo";
       const filename = String(body?.filename || `${assetType}.png`);
       const { safeBase, ext } = sanitizeFilename(filename);
       const safeExt = ["png", "jpg", "jpeg", "webp"].includes(ext) ? ext : "png";
-      const path = `${ASSETS_DIR}/${assetType}_${Date.now()}_${safeBase}.${safeExt}`;
+      const path = `${ASSETS_DIR}/${assetType}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${safeBase}.${safeExt}`;
 
       const { data: signed, error: signErr } = await supabase.storage
         .from(BUCKET_NAME)
@@ -121,52 +121,88 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // Save uploaded brand logo permanently (separate from layout/slots)
     if (action === "set-asset") {
       const assetType = body?.assetType === "sideImage" ? "sideImage" : "logo";
       const path = String(body?.path || "").trim();
       if (!path || !path.startsWith(`${ASSETS_DIR}/`)) {
-        return NextResponse.json({ error: "Percorso immagine cornice non valido" }, { status: 400 });
+        return NextResponse.json({ error: "Percorso immagine non valido" }, { status: 400 });
       }
 
       const { data: pub } = supabase.storage.from(BUCKET_NAME).getPublicUrl(path);
       const config = await readTvConfig(supabase);
 
-      const prevPath = assetType === "logo" ? config.frame.logoPath : config.frame.sideImagePath;
+      if (assetType === "logo") {
+        const prevPath = config.brandLogo.path || config.frame.logoPath;
+        if (prevPath && prevPath !== path) {
+          await supabase.storage.from(BUCKET_NAME).remove([prevPath]).catch(() => {});
+        }
+        const saved = await writeTvConfig(supabase, {
+          ...config,
+          brandLogo: {
+            ...config.brandLogo,
+            url: pub.publicUrl,
+            path,
+            enabled: true,
+          },
+          frame: {
+            ...config.frame,
+            logoUrl: pub.publicUrl,
+            logoPath: path,
+          },
+        });
+        return NextResponse.json({ ok: true, config: saved });
+      }
+
+      const prevPath = config.frame.sideImagePath;
       if (prevPath && prevPath !== path) {
         await supabase.storage.from(BUCKET_NAME).remove([prevPath]).catch(() => {});
       }
-
-      const nextFrame =
-        assetType === "logo"
-          ? { ...config.frame, logoUrl: pub.publicUrl, logoPath: path }
-          : { ...config.frame, sideImageUrl: pub.publicUrl, sideImagePath: path };
-
       const saved = await writeTvConfig(supabase, {
         ...config,
-        frame: nextFrame,
+        frame: { ...config.frame, sideImageUrl: pub.publicUrl, sideImagePath: path },
       });
-
       return NextResponse.json({ ok: true, config: saved });
     }
 
     if (action === "remove-asset") {
-      const assetType = body?.assetType === "sideImage" ? "sideImage" : "logo";
+      const assetType =
+        body?.assetType === "slotImage"
+          ? "slotImage"
+          : body?.assetType === "sideImage"
+            ? "sideImage"
+            : "logo";
       const config = await readTvConfig(supabase);
-      const prevPath = assetType === "logo" ? config.frame.logoPath : config.frame.sideImagePath;
+
+      if (assetType === "slotImage") {
+        const pathToRemove = String(body?.path || "").trim();
+        if (pathToRemove && pathToRemove.startsWith(`${ASSETS_DIR}/`)) {
+          await supabase.storage.from(BUCKET_NAME).remove([pathToRemove]).catch(() => {});
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      if (assetType === "logo") {
+        const prevPath = config.brandLogo.path || config.frame.logoPath;
+        if (prevPath) {
+          await supabase.storage.from(BUCKET_NAME).remove([prevPath]).catch(() => {});
+        }
+        const saved = await writeTvConfig(supabase, {
+          ...config,
+          brandLogo: { ...config.brandLogo, url: null, path: null },
+          frame: { ...config.frame, logoUrl: null, logoPath: null },
+        });
+        return NextResponse.json({ ok: true, config: saved });
+      }
+
+      const prevPath = config.frame.sideImagePath;
       if (prevPath) {
         await supabase.storage.from(BUCKET_NAME).remove([prevPath]).catch(() => {});
       }
-
-      const nextFrame =
-        assetType === "logo"
-          ? { ...config.frame, logoUrl: null, logoPath: null }
-          : { ...config.frame, sideImageUrl: null, sideImagePath: null };
-
       const saved = await writeTvConfig(supabase, {
         ...config,
-        frame: nextFrame,
+        frame: { ...config.frame, sideImageUrl: null, sideImagePath: null },
       });
-
       return NextResponse.json({ ok: true, config: saved });
     }
 
@@ -371,6 +407,16 @@ export async function PATCH(req: NextRequest) {
     const nextShowClock =
       body?.showClock !== undefined ? Boolean(body.showClock) : config.showClock;
 
+    const nextClockPosition: TvClockPosition =
+      body?.clockPosition !== undefined
+        ? (String(body.clockPosition) as TvClockPosition)
+        : config.clockPosition;
+
+    const nextBrandLogo =
+      body?.brandLogo && typeof body.brandLogo === "object"
+        ? normalizeBrandLogo({ ...config.brandLogo, ...body.brandLogo })
+        : config.brandLogo;
+
     const nextTicker =
       body?.ticker && typeof body.ticker === "object"
         ? normalizeTicker({ ...config.ticker, ...body.ticker })
@@ -381,11 +427,27 @@ export async function PATCH(req: NextRequest) {
         ? normalizeFrame({ ...config.frame, ...body.frame }, nextTicker.enabled)
         : config.frame;
 
+    // Clean up any removed slot image files from Storage automatically
+    const prevSlotPaths = new Set(
+      (config.frame.slots || []).map((s) => s.imagePath).filter(Boolean) as string[]
+    );
+    const nextSlotPaths = new Set(
+      (nextFrame.slots || []).map((s) => s.imagePath).filter(Boolean) as string[]
+    );
+    const orphanSlotPaths = Array.from(prevSlotPaths).filter(
+      (p) => !nextSlotPaths.has(p) && p.startsWith(`${ASSETS_DIR}/`)
+    );
+    if (orphanSlotPaths.length > 0) {
+      supabase.storage.from(BUCKET_NAME).remove(orphanSlotPaths).catch(() => {});
+    }
+
     const saved = await writeTvConfig(supabase, {
       ...config,
       intervalSeconds: nextInterval,
       fitMode: nextFitMode,
       showClock: nextShowClock,
+      clockPosition: nextClockPosition,
+      brandLogo: nextBrandLogo,
       ticker: nextTicker,
       frame: nextFrame,
       slides: nextSlides,
