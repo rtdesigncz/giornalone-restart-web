@@ -50,17 +50,45 @@ export function renderTickerIcon(icon: TvTickerBadgeIcon, size = 18) {
 }
 
 function formatClockIT(date: Date): { time: string; day: string } {
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  const days = ["Dom", "Lun", "Mar", "Mer", "Gio", "Ven", "Sab"];
-  const months = [
-    "Gen", "Feb", "Mar", "Apr", "Mag", "Giu",
-    "Lug", "Ago", "Set", "Ott", "Nov", "Dic",
-  ];
-  return {
-    time: `${hh}:${mm}`,
-    day: `${days[date.getDay()]} ${date.getDate()} ${months[date.getMonth()]}`,
-  };
+  try {
+    const timeParts = new Intl.DateTimeFormat("it-IT", {
+      timeZone: "Europe/Rome",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(date);
+    const rawH = timeParts.find((p) => p.type === "hour")?.value || "00";
+    const hh = rawH === "24" ? "00" : rawH;
+    const mm = timeParts.find((p) => p.type === "minute")?.value || "00";
+
+    const dateParts = new Intl.DateTimeFormat("it-IT", {
+      timeZone: "Europe/Rome",
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    }).formatToParts(date);
+    const wd = (dateParts.find((p) => p.type === "weekday")?.value || "").replace(/\.$/, "");
+    const d = dateParts.find((p) => p.type === "day")?.value || "";
+    const mo = (dateParts.find((p) => p.type === "month")?.value || "").replace(/\.$/, "");
+    const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
+
+    return {
+      time: `${hh}:${mm}`,
+      day: `${cap(wd)} ${d} ${cap(mo)}`.trim(),
+    };
+  } catch {
+    const hh = String(date.getHours()).padStart(2, "0");
+    const mm = String(date.getMinutes()).padStart(2, "0");
+    const days = ["Dom", "Lun", "Mar", "Mer", "Gio", "Ven", "Sab"];
+    const months = [
+      "Gen", "Feb", "Mar", "Apr", "Mag", "Giu",
+      "Lug", "Ago", "Set", "Ott", "Nov", "Dic",
+    ];
+    return {
+      time: `${hh}:${mm}`,
+      day: `${days[date.getDay()]} ${date.getDate()} ${months[date.getMonth()]}`,
+    };
+  }
 }
 
 function slotFlexWeight(size: TvSlotSize): number {

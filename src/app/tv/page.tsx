@@ -134,12 +134,16 @@ export default function TvDisplayPage() {
     return () => clearInterval(t);
   }, []);
 
+  const hasAnyClock =
+    Boolean(config.showClock) ||
+    (config.frame?.slots || []).some((sl) => sl.type === "clock");
+
   useEffect(() => {
-    if (!config.showClock) return;
+    if (!hasAnyClock) return;
     setNow(new Date());
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
-  }, [config.showClock]);
+  }, [hasAnyClock]);
 
   useEffect(() => {
     if (activeSlides.length <= 1 || !activeSlide) return;
