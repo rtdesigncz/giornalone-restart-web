@@ -237,6 +237,10 @@ export function normalizeTicker(raw: any): TvTickerConfig {
       10,
       Math.min(90, Math.round(Number(raw?.speedSeconds) || DEFAULT_TV_TICKER.speedSeconds))
     ),
+    fontSizePx: Math.max(
+      18,
+      Math.min(72, Math.round(Number(raw?.fontSizePx) || DEFAULT_TV_TICKER.fontSizePx))
+    ),
     position: raw?.position === "top" ? "top" : "bottom",
     bgColor: safeHex(raw?.bgColor, DEFAULT_TV_TICKER.bgColor),
     textColor: safeHex(raw?.textColor, DEFAULT_TV_TICKER.textColor),

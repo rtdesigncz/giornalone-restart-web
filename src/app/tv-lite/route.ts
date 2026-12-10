@@ -79,19 +79,21 @@ export async function GET() {
     </div>`;
 
     const badgeText = ticker.showBadge && ticker.badgeText?.trim() ? ticker.badgeText.trim() : "";
+    const barFontPx = Math.max(18, Math.min(72, ticker.fontSizePx || 32));
+    const subFontPx = Math.max(13, Math.round(barFontPx * 0.5));
     const barContentHtml =
       ticker.mode === "static"
         ? `<div style="padding:0 18px;font-family:Arial,Helvetica,sans-serif;color:${escapeHtml(
             ticker.textColor
           )};">
-            <div style="font-size:24px;font-weight:bold;">${escapeHtml(ticker.text)}</div>
+            <div style="font-size:${barFontPx}px;font-weight:bold;">${escapeHtml(ticker.text)}</div>
             ${
               ticker.subtitle
-                ? `<div style="font-size:14px;opacity:0.85;">${escapeHtml(ticker.subtitle)}</div>`
+                ? `<div style="font-size:${subFontPx}px;opacity:0.85;">${escapeHtml(ticker.subtitle)}</div>`
                 : ""
             }
           </div>`
-        : `<marquee behavior="scroll" direction="left" scrollamount="5" style="font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:bold;color:${escapeHtml(
+        : `<marquee behavior="scroll" direction="left" scrollamount="5" style="font-family:Arial,Helvetica,sans-serif;font-size:${barFontPx}px;font-weight:bold;color:${escapeHtml(
             ticker.textColor
           )};">${escapeHtml(ticker.text)}</marquee>`;
 

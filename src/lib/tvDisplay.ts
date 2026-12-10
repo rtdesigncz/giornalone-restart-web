@@ -92,6 +92,7 @@ export interface TvTickerConfig {
   subtitle: string;
   mode: TvTickerMode;
   speedSeconds: number;
+  fontSizePx: number; // 18..72 (default 32)
   position: TvBarPosition;
   bgColor: string;
   textColor: string;
@@ -163,6 +164,7 @@ export const DEFAULT_TV_TICKER: TvTickerConfig = {
   subtitle: "",
   mode: "marquee",
   speedSeconds: 28,
+  fontSizePx: 32,
   position: "bottom",
   bgColor: "#0f172a",
   textColor: "#ffffff",

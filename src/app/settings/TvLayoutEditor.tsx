@@ -926,6 +926,55 @@ export default function TvLayoutEditor({
                       className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
                     />
                   )}
+
+                  {/* Font Size Slider + Quick Presets */}
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-extrabold text-slate-600 uppercase">
+                        Dimensione testo:
+                      </span>
+                      <span className="font-mono font-bold text-xs text-brand bg-cyan-50 px-1.5 py-0.5 rounded border border-cyan-200">
+                        {ticker.fontSizePx || 32} px
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-1 min-w-[160px] max-w-[260px]">
+                      <input
+                        type="range"
+                        min={18}
+                        max={72}
+                        step={2}
+                        value={ticker.fontSizePx || 32}
+                        onChange={(e) =>
+                          setTicker((t) => ({ ...t, fontSizePx: Number(e.target.value) }))
+                        }
+                        className="w-full accent-[#21b5ba] cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200 text-[10px] font-bold gap-0.5">
+                      {[
+                        { label: "S", px: 22 },
+                        { label: "M", px: 32 },
+                        { label: "L", px: 44 },
+                        { label: "XL", px: 58 },
+                      ].map((sz) => (
+                        <button
+                          key={sz.px}
+                          type="button"
+                          onClick={() => setTicker((t) => ({ ...t, fontSizePx: sz.px }))}
+                          className={cn(
+                            "px-2 py-0.5 rounded cursor-pointer",
+                            (ticker.fontSizePx || 32) === sz.px
+                              ? "bg-slate-800 text-white"
+                              : "text-slate-500 hover:text-slate-900"
+                          )}
+                        >
+                          {sz.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Badge (Custom Text + Icon) */}

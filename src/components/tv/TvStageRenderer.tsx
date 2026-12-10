@@ -329,6 +329,11 @@ export default function TvStageRenderer({
     const repeats = Math.max(2, Math.min(8, Math.ceil(90 / Math.max(10, cleanText.length || 15))));
     const items = Array.from({ length: repeats });
     const showClockInBar = config.showClock && clockPos === "bar";
+    const baseFontPx = Math.max(18, Math.min(72, ticker?.fontSizePx || 32));
+    const displayFontPx = isPreview ? Math.max(8, Math.round(baseFontPx * 0.34)) : baseFontPx;
+    const subtitleFontPx = isPreview
+      ? Math.max(7, Math.round(baseFontPx * 0.21))
+      : Math.max(13, Math.round(baseFontPx * 0.5));
 
     return (
       <div
@@ -357,14 +362,14 @@ export default function TvStageRenderer({
         {showBadge && (
           <div
             className={`shrink-0 h-full flex items-center justify-center gap-2 font-black uppercase tracking-wider ${
-              isPreview ? "px-2.5 text-[9px]" : "px-6 text-sm"
+              isPreview ? "px-2.5 text-[9px]" : "px-6 text-base"
             }`}
             style={{
               backgroundColor: ticker?.badgeBgColor || "#0891b2",
               color: ticker?.badgeTextColor || "#ffffff",
             }}
           >
-            {renderTickerIcon(ticker?.badgeIcon || "none", isPreview ? 11 : 20)}
+            {renderTickerIcon(ticker?.badgeIcon || "none", isPreview ? 11 : 22)}
             {ticker?.badgeText?.trim() && <span>{ticker.badgeText.trim()}</span>}
           </div>
         )}
@@ -379,28 +384,16 @@ export default function TvStageRenderer({
             >
               {cleanText && (
                 <div
-                  className={`font-black tracking-tight leading-tight truncate ${
-                    isPreview
-                      ? inLFrame
-                        ? "text-[11px]"
-                        : "text-[10px]"
-                      : inLFrame
-                        ? "text-3xl xl:text-4xl"
-                        : "text-xl xl:text-2xl"
-                  }`}
+                  className="font-black tracking-tight leading-tight truncate"
+                  style={{ fontSize: `${displayFontPx}px` }}
                 >
                   {cleanText}
                 </div>
               )}
               {tickerSubtitle && (
                 <div
-                  className={`font-bold opacity-85 truncate ${
-                    isPreview
-                      ? "text-[8px] mt-0.5"
-                      : inLFrame
-                        ? "text-base xl:text-lg mt-1"
-                        : "text-xs xl:text-sm mt-0.5"
-                  }`}
+                  className={`font-bold opacity-85 truncate ${isPreview ? "mt-0.5" : "mt-1"}`}
+                  style={{ fontSize: `${subtitleFontPx}px` }}
                 >
                   {tickerSubtitle}
                 </div>
@@ -423,13 +416,10 @@ export default function TvStageRenderer({
                   {items.map((_, idx) => (
                     <span
                       key={idx}
-                      className={`inline-flex items-center font-extrabold tracking-wide whitespace-nowrap ${
-                        isPreview
-                          ? "text-[10px] px-4"
-                          : inLFrame
-                            ? "text-2xl xl:text-3xl px-10"
-                            : "text-lg xl:text-xl px-8"
+                      className={`inline-flex items-center font-extrabold tracking-wide whitespace-nowrap leading-none ${
+                        isPreview ? "px-4" : "px-10"
                       }`}
+                      style={{ fontSize: `${displayFontPx}px` }}
                     >
                       <span>{cleanText}</span>
                       <span
