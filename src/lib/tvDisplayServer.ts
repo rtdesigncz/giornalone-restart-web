@@ -1,15 +1,29 @@
 // src/lib/tvDisplayServer.ts
 import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
-import { DEFAULT_TV_CONFIG, TvDisplayConfig, TvFitMode, TvSlide } from "./tvDisplay";
+import {
+  DEFAULT_TV_CONFIG,
+  DEFAULT_TV_TICKER,
+  TvDeviceHeartbeat,
+  TvDisplayConfig,
+  TvFitMode,
+  TvOnlineStatus,
+  TvSlide,
+} from "./tvDisplay";
 
 const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SB_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 
 export const BUCKET_NAME = "tv-display";
 export const CONFIGS_DIR = "configs";
+export const HEARTBEATS_DIR = "heartbeats";
 export const LEGACY_CONFIG_PATH = "config.json";
-export const ALLOWED_EXTS = new Set(["jpg", "jpeg", "png", "webp"]);
+export const ALLOWED_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp"]);
+export const ALLOWED_VIDEO_EXTS = new Set(["mp4", "webm"]);
+export const ALLOWED_EXTS = new Set([...ALLOWED_IMAGE_EXTS, ...ALLOWED_VIDEO_EXTS]);
+
+const ONLINE_WINDOW_MS = 90_000; // Consider a TV online if it pinged in the last 90s
+const STALE_HEARTBEAT_MS = 24 * 60 * 60 * 1000; // Clean up heartbeats older than 24h
 
 export function getAdminClient() {
   return createClient(SB_URL, SB_SERVICE_ROLE_KEY, {
@@ -27,25 +41,108 @@ export async function ensureBucket(supabase: ReturnType<typeof getAdminClient>) 
   if (!existing) {
     const { error: createErr } = await supabase.storage.createBucket(BUCKET_NAME, {
       public: true,
-      fileSizeLimit: 25 * 1024 * 1024,
-      allowedMimeTypes: ["image/jpeg", "image/png", "image/webp", "application/json"],
+      fileSizeLimit: 45 * 1024 * 1024,
+      allowedMimeTypes: [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "video/mp4",
+        "video/webm",
+        "application/json",
+      ],
     });
     if (createErr && !String(createErr.message || "").toLowerCase().includes("already exists")) {
       throw createErr;
     }
   } else if (!existing.public) {
-    await supabase.storage.updateBucket(BUCKET_NAME, { public: true });
+    await supabase.storage.updateBucket(BUCKET_NAME, {
+      public: true,
+      fileSizeLimit: 45 * 1024 * 1024,
+      allowedMimeTypes: [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "video/mp4",
+        "video/webm",
+        "application/json",
+      ],
+    });
   }
+}
+
+function normalizeSlide(raw: any): TvSlide {
+  return {
+    id: String(raw?.id || crypto.randomUUID()),
+    type:
+      raw?.type === "video" || raw?.type === "youtube" || raw?.type === "image"
+        ? raw.type
+        : raw?.youtubeId
+          ? "youtube"
+          : "image",
+    path: typeof raw?.path === "string" ? raw.path : null,
+    url: String(raw?.url || ""),
+    youtubeId: typeof raw?.youtubeId === "string" ? raw.youtubeId : null,
+    name: String(raw?.name || "Slide"),
+    width: Number.isFinite(Number(raw?.width)) ? Number(raw.width) : null,
+    height: Number.isFinite(Number(raw?.height)) ? Number(raw.height) : null,
+    createdAt: typeof raw?.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
+    enabled: raw?.enabled === false ? false : true,
+    durationSeconds:
+      raw?.durationSeconds !== null &&
+      raw?.durationSeconds !== undefined &&
+      raw?.durationSeconds !== "" &&
+      Number.isFinite(Number(raw.durationSeconds))
+        ? Math.max(2, Math.min(3600, Math.round(Number(raw.durationSeconds))))
+        : null,
+    startDate:
+      typeof raw?.startDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate)
+        ? raw.startDate
+        : null,
+    endDate:
+      typeof raw?.endDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.endDate)
+        ? raw.endDate
+        : null,
+    startTime:
+      typeof raw?.startTime === "string" && /^\d{2}:\d{2}$/.test(raw.startTime)
+        ? raw.startTime
+        : null,
+    endTime:
+      typeof raw?.endTime === "string" && /^\d{2}:\d{2}$/.test(raw.endTime)
+        ? raw.endTime
+        : null,
+    qrUrl: typeof raw?.qrUrl === "string" && raw.qrUrl.trim() ? raw.qrUrl.trim() : null,
+    qrLabel: typeof raw?.qrLabel === "string" && raw.qrLabel.trim() ? raw.qrLabel.trim() : null,
+    qrPosition:
+      raw?.qrPosition === "bottom-left" ||
+      raw?.qrPosition === "top-right" ||
+      raw?.qrPosition === "top-left"
+        ? raw.qrPosition
+        : "bottom-right",
+  };
 }
 
 function parseConfigJson(text: string): TvDisplayConfig {
   const parsed = JSON.parse(text);
-  const slides: TvSlide[] = Array.isArray(parsed?.slides) ? parsed.slides : [];
+  const slides: TvSlide[] = Array.isArray(parsed?.slides)
+    ? parsed.slides.map(normalizeSlide)
+    : [];
   const intervalSeconds = Math.max(2, Math.min(600, Number(parsed?.intervalSeconds) || 10));
   const fitMode: TvFitMode = parsed?.fitMode === "cover" ? "cover" : "contain";
+  const showClock = Boolean(parsed?.showClock);
+  const ticker = {
+    enabled: Boolean(parsed?.ticker?.enabled),
+    text: typeof parsed?.ticker?.text === "string" ? parsed.ticker.text : "",
+    speedSeconds: Math.max(
+      10,
+      Math.min(90, Number(parsed?.ticker?.speedSeconds) || DEFAULT_TV_TICKER.speedSeconds)
+    ),
+  };
+
   return {
     intervalSeconds,
     fitMode,
+    showClock,
+    ticker,
     updatedAt: typeof parsed?.updatedAt === "string" ? parsed.updatedAt : "",
     slides,
   };
@@ -67,12 +164,12 @@ export async function readTvConfig(
   const targetPath = latestJson ? `${CONFIGS_DIR}/${latestJson.name}` : LEGACY_CONFIG_PATH;
   const { data, error } = await supabase.storage.from(BUCKET_NAME).download(targetPath);
   if (error || !data) {
-    return { ...DEFAULT_TV_CONFIG, slides: [] };
+    return { ...DEFAULT_TV_CONFIG, ticker: { ...DEFAULT_TV_TICKER }, slides: [] };
   }
   try {
     return parseConfigJson(await data.text());
   } catch {
-    return { ...DEFAULT_TV_CONFIG, slides: [] };
+    return { ...DEFAULT_TV_CONFIG, ticker: { ...DEFAULT_TV_TICKER }, slides: [] };
   }
 }
 
@@ -82,9 +179,18 @@ export async function writeTvConfig(
 ): Promise<TvDisplayConfig> {
   await ensureBucket(supabase);
   const next: TvDisplayConfig = {
-    ...config,
     intervalSeconds: Math.max(2, Math.min(600, Number(config.intervalSeconds) || 10)),
     fitMode: config.fitMode === "cover" ? "cover" : "contain",
+    showClock: Boolean(config.showClock),
+    ticker: {
+      enabled: Boolean(config.ticker?.enabled),
+      text: typeof config.ticker?.text === "string" ? config.ticker.text.trim() : "",
+      speedSeconds: Math.max(
+        10,
+        Math.min(90, Math.round(Number(config.ticker?.speedSeconds) || DEFAULT_TV_TICKER.speedSeconds))
+      ),
+    },
+    slides: (config.slides || []).map(normalizeSlide),
     updatedAt: new Date().toISOString(),
   };
 
@@ -113,11 +219,92 @@ export async function writeTvConfig(
   return next;
 }
 
-export function sanitizeFilename(name: string): { safeBase: string; ext: string } {
+export async function recordTvHeartbeat(
+  supabase: ReturnType<typeof getAdminClient>,
+  rawTvId: string,
+  mode: "tv" | "lite" = "tv"
+): Promise<void> {
+  try {
+    const cleanId = rawTvId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32);
+    if (!cleanId) return;
+    const fileName = `${mode}_${cleanId}.json`;
+    const payload = Buffer.from(JSON.stringify({ t: Date.now(), m: mode }), "utf-8");
+    await supabase.storage.from(BUCKET_NAME).upload(`${HEARTBEATS_DIR}/${fileName}`, payload, {
+      contentType: "application/json",
+      upsert: true,
+      cacheControl: "0",
+    });
+  } catch {
+    // Non-critical telemetry; never fail the TV request
+  }
+}
+
+export async function getTvOnlineStatus(
+  supabase: ReturnType<typeof getAdminClient>
+): Promise<TvOnlineStatus> {
+  try {
+    const { data: files, error } = await supabase.storage
+      .from(BUCKET_NAME)
+      .list(HEARTBEATS_DIR, { limit: 100 });
+    if (error || !files) {
+      return { onlineCount: 0, lastSeenAt: null, devices: [] };
+    }
+
+    const nowMs = Date.now();
+    const onlineDevices: TvDeviceHeartbeat[] = [];
+    const stalePaths: string[] = [];
+    let latestMs = 0;
+    let latestIso: string | null = null;
+
+    for (const f of files) {
+      if (!f.name || !f.name.endsWith(".json")) continue;
+      const tsStr = f.updated_at || f.created_at;
+      const tsMs = tsStr ? Date.parse(tsStr) : 0;
+      if (!tsMs) continue;
+
+      if (tsMs > latestMs) {
+        latestMs = tsMs;
+        latestIso = new Date(tsMs).toISOString();
+      }
+
+      if (nowMs - tsMs <= ONLINE_WINDOW_MS) {
+        const isLite = f.name.startsWith("lite_");
+        onlineDevices.push({
+          id: f.name.replace(/\.json$/, ""),
+          mode: isLite ? "lite" : "tv",
+          lastSeenAt: new Date(tsMs).toISOString(),
+        });
+      } else if (nowMs - tsMs > STALE_HEARTBEAT_MS) {
+        stalePaths.push(`${HEARTBEATS_DIR}/${f.name}`);
+      }
+    }
+
+    if (stalePaths.length > 0) {
+      supabase.storage.from(BUCKET_NAME).remove(stalePaths).catch(() => {});
+    }
+
+    onlineDevices.sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+
+    return {
+      onlineCount: onlineDevices.length,
+      lastSeenAt: latestIso,
+      devices: onlineDevices,
+    };
+  } catch {
+    return { onlineCount: 0, lastSeenAt: null, devices: [] };
+  }
+}
+
+export function sanitizeFilename(name: string): {
+  safeBase: string;
+  ext: string;
+  mediaType: "image" | "video";
+} {
   const clean = (name || "image.jpg").trim();
   const parts = clean.split(".");
   const rawExt = parts.length > 1 ? parts.pop()!.toLowerCase() : "jpg";
   const ext = ALLOWED_EXTS.has(rawExt) ? rawExt : "jpg";
+  const mediaType = ALLOWED_VIDEO_EXTS.has(ext) ? "video" : "image";
   const base =
     parts
       .join(".")
@@ -126,5 +313,5 @@ export function sanitizeFilename(name: string): { safeBase: string; ext: string 
       .replace(/[^a-zA-Z0-9_-]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 50) || "slide";
-  return { safeBase: base, ext };
+  return { safeBase: base, ext, mediaType };
 }

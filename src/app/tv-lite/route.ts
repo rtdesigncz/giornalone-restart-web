@@ -3,7 +3,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
-import { getAdminClient, readTvConfig } from "@/lib/tvDisplayServer";
+import { getSlideType, isSlideActiveNow } from "@/lib/tvDisplay";
+import { getAdminClient, readTvConfig, recordTvHeartbeat } from "@/lib/tvDisplayServer";
 
 function escapeHtml(s: string): string {
   return String(s || "")
@@ -18,10 +19,23 @@ function escapeHtml(s: string): string {
 export async function GET() {
   try {
     const supabase = getAdminClient();
-    const config = await readTvConfig(supabase);
-    const slides = config.slides || [];
-    const intervalMs = Math.max(2, config.intervalSeconds || 10) * 1000;
+    const [config] = await Promise.all([
+      readTvConfig(supabase),
+      recordTvHeartbeat(supabase, "legacy", "lite"),
+    ]);
+
+    const now = new Date();
+    // Legacy TV browsers only support static images reliably; respect ON/OFF & schedule
+    const slides = (config.slides || []).filter(
+      (s) => getSlideType(s) === "image" && isSlideActiveNow(s, now) && s.path
+    );
+
+    const defaultMs = Math.max(2, config.intervalSeconds || 10) * 1000;
+    const durationsMs = slides.map(
+      (s) => Math.max(2, s.durationSeconds || config.intervalSeconds || 10) * 1000
+    );
     const isCover = config.fitMode === "cover";
+    const hasTicker = Boolean(config.ticker?.enabled && config.ticker?.text?.trim());
 
     const imgStyle = isCover
       ? "position:fixed;top:0;left:0;width:100%;height:100%;object-fit:cover;border:0;"
@@ -31,7 +45,7 @@ export async function GET() {
       slides.length > 0
         ? slides
             .map((s, idx) => {
-              const src = `/tv-lite/img?p=${encodeURIComponent(s.path)}`;
+              const src = `/tv-lite/img?p=${encodeURIComponent(s.path || "")}`;
               const display = idx === 0 ? "block" : "none";
               return `<img class="tv-slide" src="${escapeHtml(src)}" alt="${escapeHtml(
                 s.name
@@ -40,27 +54,52 @@ export async function GET() {
             .join("\n    ")
         : `<div style="position:fixed;top:50%;left:0;right:0;margin-top:-40px;text-align:center;color:#cccccc;font-family:Arial,Helvetica,sans-serif;padding:0 24px;">
       <div style="font-size:24px;font-weight:bold;color:#ffffff;margin-bottom:8px;">Restart Fitness Club &mdash; TV</div>
-      <div style="font-size:15px;">Nessuna immagine caricata. Caricala da Impostazioni &rarr; Schermo Smart TV.</div>
+      <div style="font-size:15px;">Nessuna immagine attiva in questo momento.</div>
     </div>`;
 
+    const clockHtml = config.showClock
+      ? `<div id="tv-clock" style="position:fixed;top:16px;right:16px;z-index:20;background:#000000;background:rgba(0,0,0,0.7);color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:bold;padding:8px 14px;border-radius:10px;border:1px solid #334155;"></div>`
+      : "";
+
+    const tickerHtml = hasTicker
+      ? `<div style="position:fixed;bottom:0;left:0;right:0;height:42px;line-height:42px;z-index:20;background:#090d16;border-top:2px solid #06b6d4;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;overflow:hidden;">
+      <marquee behavior="scroll" direction="left" scrollamount="5">${escapeHtml(
+        config.ticker.text
+      )}</marquee>
+    </div>`
+      : "";
+
     // Pure ES3/ES5 script (no const/let/arrow functions/fetch/promises)
-    const scriptHtml =
-      slides.length > 1
-        ? `<script type="text/javascript">
+    const scriptHtml = `<script type="text/javascript">
 (function() {
   var imgs = document.getElementsByTagName("img");
+  var durations = [${durationsMs.join(",")}];
+  var fallbackMs = ${defaultMs};
   var idx = 0;
   var total = imgs.length;
+  function nextSlide() {
+    if (total <= 1) return;
+    imgs[idx].style.display = "none";
+    idx = (idx + 1) % total;
+    imgs[idx].style.display = "block";
+    var wait = durations[idx] || fallbackMs;
+    setTimeout(nextSlide, wait);
+  }
   if (total > 1) {
-    setInterval(function() {
-      imgs[idx].style.display = "none";
-      idx = (idx + 1) % total;
-      imgs[idx].style.display = "block";
-    }, ${intervalMs});
+    setTimeout(nextSlide, durations[0] || fallbackMs);
+  }
+  var clk = document.getElementById("tv-clock");
+  if (clk) {
+    function pad(n) { return n < 10 ? "0" + n : "" + n; }
+    function tick() {
+      var d = new Date();
+      clk.innerHTML = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    }
+    tick();
+    setInterval(tick, 10000);
   }
 })();
-</script>`
-        : "";
+</script>`;
 
     const html = `<!DOCTYPE html>
 <html lang="it">
@@ -83,6 +122,8 @@ export async function GET() {
 </head>
 <body>
     ${slidesHtml}
+    ${clockHtml}
+    ${tickerHtml}
     ${scriptHtml}
 </body>
 </html>`;
