@@ -52,6 +52,9 @@ export interface TvSlide {
   qrUrl?: string | null;
   qrLabel?: string | null;
   qrPosition?: TvQrPosition;
+
+  // Opzione YouTube: nasconde controlli/titolo iniziali (~3.4s) e consigliati finali
+  youtubeHideIntro?: boolean;
 }
 
 export interface TvBrandLogoConfig {

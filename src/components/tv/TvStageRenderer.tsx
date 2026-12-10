@@ -121,6 +121,8 @@ interface TvStageRendererProps {
   isPreview?: boolean;
   onAdvanceSlide?: () => void;
   ytIframeRef?: React.MutableRefObject<HTMLIFrameElement | null>;
+  ytRevealed?: boolean;
+  prevImageUrl?: string | null;
 }
 
 export default function TvStageRenderer({
@@ -132,6 +134,8 @@ export default function TvStageRenderer({
   isPreview = false,
   onAdvanceSlide,
   ytIframeRef,
+  ytRevealed = true,
+  prevImageUrl = null,
 }: TvStageRendererProps) {
   const activeSlide = activeSlides[safeIndex] || null;
   const activeSlideType = activeSlide ? getSlideType(activeSlide) : null;
@@ -240,29 +244,48 @@ export default function TvStageRenderer({
                 className="absolute inset-0 w-full h-full object-cover z-10"
               />
             ) : (
-              <iframe
-                ref={ytIframeRef}
-                key={`${activeSlide.id}_${safeIndex}`}
-                src={`https://www.youtube.com/embed/${encodeURIComponent(
-                  activeSlide.youtubeId
-                )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&iv_load_policy=3&loop=${
-                  isSingle ? 1 : 0
-                }&playlist=${encodeURIComponent(activeSlide.youtubeId)}`}
-                title={activeSlide.name}
-                allow="autoplay; encrypted-media; fullscreen"
-                allowFullScreen
-                onLoad={() => {
-                  try {
-                    ytIframeRef?.current?.contentWindow?.postMessage(
-                      JSON.stringify({ event: "listening" }),
-                      "*"
-                    );
-                  } catch {
-                    // Ignore cross-origin
-                  }
-                }}
-                className="absolute inset-0 w-full h-full z-10 border-0 pointer-events-none"
-              />
+              <>
+                <iframe
+                  ref={ytIframeRef}
+                  key={`${activeSlide.id}_${safeIndex}`}
+                  src={`https://www.youtube.com/embed/${encodeURIComponent(
+                    activeSlide.youtubeId
+                  )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&iv_load_policy=3&loop=${
+                    isSingle ? 1 : 0
+                  }&playlist=${encodeURIComponent(activeSlide.youtubeId)}`}
+                  title={activeSlide.name}
+                  allow="autoplay; encrypted-media; fullscreen"
+                  allowFullScreen
+                  onLoad={() => {
+                    try {
+                      ytIframeRef?.current?.contentWindow?.postMessage(
+                        JSON.stringify({ event: "listening" }),
+                        "*"
+                      );
+                    } catch {
+                      // Ignore cross-origin
+                    }
+                  }}
+                  className="absolute inset-0 w-full h-full z-10 border-0 pointer-events-none"
+                />
+                {/* Optional smooth curtain hiding YouTube's initial controls/title (~3.4s) */}
+                {activeSlide.youtubeHideIntro && (
+                  <div
+                    className={`absolute inset-0 z-[15] bg-black transition-opacity duration-700 ease-in-out pointer-events-none ${
+                      ytRevealed ? "opacity-0" : "opacity-100"
+                    }`}
+                  >
+                    {prevImageUrl && (
+                      <img
+                        src={prevImageUrl}
+                        alt=""
+                        draggable={false}
+                        className={`w-full h-full ${fitClass}`}
+                      />
+                    )}
+                  </div>
+                )}
+              </>
             )
           )}
         </>

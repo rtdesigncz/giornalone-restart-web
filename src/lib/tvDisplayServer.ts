@@ -168,6 +168,7 @@ function normalizeSlide(raw: any): TvSlide {
       raw?.qrPosition === "top-left"
         ? raw.qrPosition
         : "bottom-right",
+    youtubeHideIntro: Boolean(raw?.youtubeHideIntro),
   };
 }
 

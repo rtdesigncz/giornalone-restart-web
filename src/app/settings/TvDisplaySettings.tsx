@@ -122,6 +122,7 @@ export default function TvDisplaySettings() {
   const [ytUrl, setYtUrl] = useState("");
   const [ytName, setYtName] = useState("");
   const [ytDuration, setYtDuration] = useState("");
+  const [ytHideIntro, setYtHideIntro] = useState(true);
   const [addingYt, setAddingYt] = useState(false);
 
   // Slide Config Modal state
@@ -136,6 +137,7 @@ export default function TvDisplaySettings() {
     qrUrl: "",
     qrLabel: "",
     qrPosition: "bottom-right" as TvQrPosition,
+    youtubeHideIntro: false,
   });
   const [savingSlide, setSavingSlide] = useState(false);
 
@@ -339,6 +341,7 @@ export default function TvDisplaySettings() {
           url: ytUrl.trim(),
           name: ytName.trim() || undefined,
           durationSeconds: ytDuration.trim() ? Number(ytDuration) : null,
+          youtubeHideIntro: ytHideIntro,
         }),
       });
       const json = await res.json();
@@ -422,6 +425,7 @@ export default function TvDisplaySettings() {
       qrUrl: slide.qrUrl || "",
       qrLabel: slide.qrLabel || "",
       qrPosition: slide.qrPosition || "bottom-right",
+      youtubeHideIntro: Boolean(slide.youtubeHideIntro),
     });
   };
 
@@ -447,6 +451,7 @@ export default function TvDisplaySettings() {
               qrUrl: slideForm.qrUrl.trim() || null,
               qrLabel: slideForm.qrLabel.trim() || null,
               qrPosition: slideForm.qrPosition,
+              youtubeHideIntro: slideForm.youtubeHideIntro,
             },
           },
         }),
@@ -779,6 +784,15 @@ export default function TvDisplaySettings() {
                   className="px-2.5 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
                 />
               </div>
+              <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600 cursor-pointer pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={ytHideIntro}
+                  onChange={(e) => setYtHideIntro(e.target.checked)}
+                  className="rounded text-brand"
+                />
+                <span>Nascondi controlli/titolo YouTube all&apos;avvio (~3s) e consigliati finali</span>
+              </label>
             </div>
 
             <div className="flex items-center justify-between gap-2">
@@ -1003,6 +1017,12 @@ export default function TvDisplaySettings() {
                               {scheduleSummary}
                             </span>
                           )}
+
+                          {sType === "youtube" && slide.youtubeHideIntro && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-[10px] font-bold">
+                              No controlli avvio
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -1137,6 +1157,28 @@ export default function TvDisplaySettings() {
                   />
                 </div>
               </div>
+
+              {/* YouTube Clean Intro Option */}
+              {getSlideType(editingSlide) === "youtube" && (
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl border border-red-200 bg-red-50/50 cursor-pointer hover:bg-red-50 transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={slideForm.youtubeHideIntro}
+                    onChange={(e) =>
+                      setSlideForm((p) => ({ ...p, youtubeHideIntro: e.target.checked }))
+                    }
+                    className="mt-0.5 rounded text-red-600"
+                  />
+                  <div>
+                    <span className="text-xs font-extrabold text-red-950 block">
+                      Nascondi controlli e titolo YouTube all&apos;avvio (~3s)
+                    </span>
+                    <span className="text-[11px] text-red-900/80 block mt-0.5">
+                      Tiene visibile la slide precedente per i primi ~3,4 secondi mentre i controlli YouTube spariscono, poi rivela il video in dissolvenza e chiude 1s prima della fine per evitare i video consigliati.
+                    </span>
+                  </div>
+                </label>
+              )}
 
               {/* Scheduling */}
               <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">

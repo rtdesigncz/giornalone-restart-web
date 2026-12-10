@@ -36,10 +36,14 @@ export default function TvDisplayPage() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [now, setNow] = useState<Date>(() => new Date());
   const [scheduleTick, setScheduleTick] = useState(0);
+  const [ytRevealed, setYtRevealed] = useState(true);
+  const [prevImageUrl, setPrevImageUrl] = useState<string | null>(null);
 
   const lastSigRef = useRef<string>("");
   const buildIdRef = useRef<string>("");
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ytRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ytAdvancedEarlyRef = useRef<boolean>(false);
   const tvIdRef = useRef<string>("");
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -104,6 +108,7 @@ export default function TvDisplayPage() {
           qrUrl: s.qrUrl,
           qrLabel: s.qrLabel,
           qrPosition: s.qrPosition,
+          youtubeHideIntro: s.youtubeHideIntro,
         })),
       });
 
@@ -168,8 +173,50 @@ export default function TvDisplayPage() {
     return undefined;
   }, [activeSlide, activeSlides.length, config.intervalSeconds, safeIndex, advanceSlide]);
 
+  // Remember the last displayed image slide to keep it smoothly visible during YouTube intro curtain
   useEffect(() => {
-    if (activeSlideType !== "youtube" || activeSlides.length <= 1) return;
+    if (activeSlide && activeSlideType === "image" && activeSlide.url) {
+      setPrevImageUrl(activeSlide.url);
+    }
+  }, [activeSlide, activeSlideType]);
+
+  // Manage per-slide YouTube intro curtain (optional: hides YouTube's initial ~3.4s controls/title)
+  useEffect(() => {
+    ytAdvancedEarlyRef.current = false;
+    if (ytRevealTimerRef.current) {
+      clearTimeout(ytRevealTimerRef.current);
+      ytRevealTimerRef.current = null;
+    }
+
+    const shouldHide = Boolean(
+      activeSlide && activeSlideType === "youtube" && activeSlide.youtubeHideIntro
+    );
+
+    if (!shouldHide) {
+      setYtRevealed(true);
+      return;
+    }
+
+    setYtRevealed(false);
+    // Safety fallback if a TV browser doesn't emit YouTube postMessage events
+    const fallbackTimer = setTimeout(() => {
+      setYtRevealed(true);
+    }, 5500);
+
+    return () => {
+      clearTimeout(fallbackTimer);
+      if (ytRevealTimerRef.current) {
+        clearTimeout(ytRevealTimerRef.current);
+        ytRevealTimerRef.current = null;
+      }
+    };
+  }, [activeSlide?.id, activeSlide?.youtubeHideIntro, activeSlideType, safeIndex]);
+
+  useEffect(() => {
+    if (activeSlideType !== "youtube") return;
+
+    const shouldHideIntro = Boolean(activeSlide?.youtubeHideIntro);
+    let lastDuration = 0;
 
     const onMessage = (event: MessageEvent) => {
       if (
@@ -181,10 +228,42 @@ export default function TvDisplayPage() {
       }
       try {
         const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
-        if (
-          (data?.event === "onStateChange" && data?.info === 0) ||
-          (data?.event === "infoDelivery" && data?.info?.playerState === 0)
-        ) {
+        const state =
+          data?.event === "onStateChange"
+            ? data?.info
+            : data?.event === "infoDelivery"
+              ? data?.info?.playerState
+              : undefined;
+
+        // Reveal video ~3.4s after it actually starts PLAYING (when YouTube's title/controls fade out)
+        if (shouldHideIntro && state === 1 && !ytRevealTimerRef.current) {
+          ytRevealTimerRef.current = setTimeout(() => {
+            setYtRevealed(true);
+          }, 3400);
+        }
+
+        // Track duration/currentTime to advance 1.2s before end (avoids YouTube end-screen recommendations)
+        if (data?.event === "infoDelivery" && data?.info) {
+          if (typeof data.info.duration === "number" && data.info.duration > 0) {
+            lastDuration = data.info.duration;
+          }
+          if (
+            shouldHideIntro &&
+            activeSlides.length > 1 &&
+            !ytAdvancedEarlyRef.current &&
+            lastDuration > 6 &&
+            typeof data.info.currentTime === "number" &&
+            data.info.currentTime > 2 &&
+            lastDuration - data.info.currentTime <= 1.2
+          ) {
+            ytAdvancedEarlyRef.current = true;
+            advanceSlide();
+            return;
+          }
+        }
+
+        if (activeSlides.length > 1 && state === 0 && !ytAdvancedEarlyRef.current) {
+          ytAdvancedEarlyRef.current = true;
           advanceSlide();
         }
       } catch {
@@ -194,7 +273,7 @@ export default function TvDisplayPage() {
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [activeSlideType, activeSlides.length, advanceSlide]);
+  }, [activeSlide?.id, activeSlide?.youtubeHideIntro, activeSlideType, activeSlides.length, advanceSlide]);
 
   useEffect(() => {
     activeSlides.forEach((s) => {
@@ -273,6 +352,8 @@ export default function TvDisplayPage() {
         loaded={loaded}
         onAdvanceSlide={advanceSlide}
         ytIframeRef={ytIframeRef}
+        ytRevealed={ytRevealed}
+        prevImageUrl={prevImageUrl}
       />
 
       {/* Discreet auto-hiding Fullscreen & Slide Indicator Overlay */}

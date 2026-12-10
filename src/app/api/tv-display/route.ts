@@ -240,6 +240,7 @@ export async function POST(req: NextRequest) {
         qrUrl: null,
         qrLabel: null,
         qrPosition: "bottom-right",
+        youtubeHideIntro: Boolean(body?.youtubeHideIntro),
       };
 
       const saved = await writeTvConfig(supabase, {
@@ -289,6 +290,7 @@ export async function POST(req: NextRequest) {
         qrUrl: null,
         qrLabel: null,
         qrPosition: "bottom-right",
+        youtubeHideIntro: Boolean(body?.youtubeHideIntro),
       };
 
       const saved = await writeTvConfig(supabase, {
@@ -390,6 +392,10 @@ export async function PATCH(req: NextRequest) {
             patch.qrPosition === "bottom-right"
               ? patch.qrPosition
               : s.qrPosition,
+          youtubeHideIntro:
+            patch.youtubeHideIntro !== undefined
+              ? Boolean(patch.youtubeHideIntro)
+              : s.youtubeHideIntro,
         };
       });
     }
