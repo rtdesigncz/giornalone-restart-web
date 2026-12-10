@@ -28,7 +28,7 @@ export default function TvQrBadge({
     }
     QRCode.toDataURL(url.trim(), {
       width: Math.max(240, size * 2),
-      margin: 1,
+      margin: 2,
       errorCorrectionLevel: "M",
       color: {
         dark: "#0f172a",
@@ -48,42 +48,61 @@ export default function TvQrBadge({
 
   if (!dataUrl) return null;
 
-  // Clean, zero-clipping horizontal card for column slots (ideal for S & M slots)
+  const cleanLabel = (label || "").trim();
+  const labelLen = cleanLabel.length;
+
+  // Clean, zero-clipping horizontal card for column slots (never truncates label with "...")
   if (variant === "slot-horizontal") {
+    const labelFontClass = compact
+      ? labelLen > 55
+        ? "text-[5.5px] leading-tight"
+        : labelLen > 30
+          ? "text-[6.5px] leading-tight"
+          : "text-[7.5px] leading-snug"
+      : labelLen > 80
+        ? "text-[10px] xl:text-[11px] leading-tight"
+        : labelLen > 45
+          ? "text-[11px] xl:text-xs leading-tight"
+          : labelLen > 22
+            ? "text-xs xl:text-sm leading-snug"
+            : "text-sm xl:text-base leading-snug";
+
+    const qrBoxWidthClass = !cleanLabel
+      ? "w-full"
+      : compact
+        ? "w-[36%] max-w-[40px]"
+        : labelLen > 45
+          ? "w-[34%] max-w-[104px]"
+          : "w-[38%] max-w-[116px]";
+
     return (
       <div
         className={`w-full h-full min-h-0 flex items-center ${
-          label ? "justify-start" : "justify-center"
-        } ${compact ? "gap-2 px-0.5" : "gap-3.5 px-1"} overflow-hidden`}
+          cleanLabel ? "justify-start" : "justify-center"
+        } ${compact ? "gap-1.5 px-0.5" : "gap-3 px-0.5"}`}
       >
         <div
-          className={`h-full aspect-square shrink-0 bg-white shadow-md flex items-center justify-center ${
-            compact
-              ? "max-h-[44px] rounded-md p-0.5"
-              : "max-h-[124px] rounded-xl p-1.5"
-          }`}
+          className={`${qrBoxWidthClass} h-full shrink-0 flex items-center justify-center`}
         >
           <img
             src={dataUrl}
-            alt={label || "QR Code"}
-            className="w-full h-full object-contain block rounded-sm"
+            alt={cleanLabel || "QR Code"}
+            className={`max-w-full max-h-full w-auto h-auto block bg-white shadow-md ${
+              compact ? "rounded-md" : "rounded-xl"
+            }`}
             draggable={false}
           />
         </div>
 
-        {label && (
-          <div className="flex-1 min-w-0 text-left flex flex-col justify-center overflow-hidden">
+        {cleanLabel && (
+          <div className="flex-1 min-w-0 text-left flex flex-col justify-center">
             <span
-              className={`font-extrabold leading-snug break-words ${
-                compact
-                  ? "text-[8px] line-clamp-3"
-                  : "text-sm xl:text-base line-clamp-3"
-              }`}
+              className={`font-extrabold whitespace-pre-line break-words ${labelFontClass}`}
             >
-              {label}
+              {cleanLabel}
             </span>
-            {!compact && (
-              <span className="mt-1 text-[11px] font-semibold opacity-70 truncate">
+            {!compact && labelLen <= 32 && (
+              <span className="mt-1 text-[11px] font-semibold opacity-75 leading-tight break-words">
                 Inquadra con la fotocamera
               </span>
             )}
@@ -93,38 +112,40 @@ export default function TvQrBadge({
     );
   }
 
-  // Clean, zero-clipping vertical card for column slots (ideal for M & L slots)
+  // Clean, zero-clipping vertical card for column slots (label always fully visible, QR adapts)
   if (variant === "slot-vertical") {
+    const labelFontClass = compact
+      ? labelLen > 45
+        ? "text-[6px] leading-tight"
+        : "text-[7.5px] leading-tight"
+      : labelLen > 60
+        ? "text-[11px] xl:text-xs leading-tight"
+        : labelLen > 28
+          ? "text-xs xl:text-sm leading-snug"
+          : "text-sm xl:text-base leading-snug";
+
     return (
       <div
         className={`w-full h-full min-h-0 flex flex-col items-center justify-center ${
-          compact ? "gap-1" : "gap-2.5"
-        } overflow-hidden`}
+          compact ? "gap-1" : "gap-2"
+        }`}
       >
-        <div
-          className={`flex-1 min-h-0 aspect-square bg-white shadow-md flex items-center justify-center ${
-            compact
-              ? "max-h-[46px] rounded-md p-0.5"
-              : "max-h-[168px] rounded-xl p-2"
-          }`}
-        >
+        <div className="flex-1 min-h-0 w-full flex items-center justify-center">
           <img
             src={dataUrl}
-            alt={label || "QR Code"}
-            className="w-full h-full object-contain block rounded-sm"
+            alt={cleanLabel || "QR Code"}
+            className={`max-w-full max-h-full w-auto h-auto block bg-white shadow-md ${
+              compact ? "max-h-[44px] rounded-md" : "max-h-[168px] rounded-xl"
+            }`}
             draggable={false}
           />
         </div>
 
-        {label && (
+        {cleanLabel && (
           <span
-            className={`shrink-0 w-full text-center font-extrabold leading-snug break-words ${
-              compact
-                ? "text-[8px] line-clamp-2"
-                : "text-sm xl:text-base line-clamp-2"
-            }`}
+            className={`shrink-0 w-full text-center font-extrabold whitespace-pre-line break-words ${labelFontClass}`}
           >
-            {label}
+            {cleanLabel}
           </span>
         )}
       </div>
@@ -142,20 +163,20 @@ export default function TvQrBadge({
     >
       <img
         src={dataUrl}
-        alt={label || "QR Code"}
+        alt={cleanLabel || "QR Code"}
         style={{ width: size, height: size }}
         className="rounded-lg block"
         draggable={false}
       />
-      {label && (
+      {cleanLabel && (
         <span
           className={
             compact
-              ? "mt-1.5 text-[10px] font-extrabold text-slate-800 text-center max-w-[110px] leading-tight"
-              : "mt-2 text-xs font-extrabold text-slate-900 text-center max-w-[148px] leading-snug"
+              ? "mt-1.5 text-[10px] font-extrabold text-slate-800 text-center max-w-[120px] leading-tight whitespace-pre-line break-words"
+              : "mt-2 text-xs font-extrabold text-slate-900 text-center max-w-[180px] leading-snug whitespace-pre-line break-words"
           }
         >
-          {label}
+          {cleanLabel}
         </span>
       )}
     </div>

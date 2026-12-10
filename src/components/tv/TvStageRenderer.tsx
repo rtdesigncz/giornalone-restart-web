@@ -535,6 +535,8 @@ export default function TvStageRenderer({
     const hasCustomBg = Boolean(slot.bgColor);
     const slotTextColor = slot.textColor || frame?.textColor || "#ffffff";
 
+    const isQrSlot = slot.type === "qr";
+
     return (
       <div
         key={slot.id}
@@ -545,7 +547,17 @@ export default function TvStageRenderer({
           color: slotTextColor,
         }}
         className={`w-full min-h-0 overflow-hidden flex flex-col items-center justify-center ${
-          hasCustomBg ? (isPreview ? "rounded-lg p-1.5" : "rounded-2xl p-4") : isPreview ? "px-1.5 py-1" : "px-4 py-2"
+          hasCustomBg
+            ? isPreview
+              ? "rounded-lg p-1.5"
+              : isQrSlot
+                ? "rounded-2xl p-3"
+                : "rounded-2xl p-4"
+            : isPreview
+              ? "px-1 py-0.5"
+              : isQrSlot
+                ? "px-2 py-1.5"
+                : "px-4 py-2"
         }`}
       >
         {slot.type === "text" && (
