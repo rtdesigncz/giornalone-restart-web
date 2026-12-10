@@ -42,8 +42,10 @@ export async function GET(req: NextRequest) {
       tvId ? recordTvHeartbeat(supabase, tvId, mode) : Promise.resolve(),
     ]);
 
+    const buildId = process.env.VERCEL_GIT_COMMIT_SHA || "local";
+
     return NextResponse.json(
-      includeStatus ? { ...config, onlineStatus } : config,
+      includeStatus ? { ...config, buildId, onlineStatus } : { ...config, buildId },
       {
         status: 200,
         headers: {

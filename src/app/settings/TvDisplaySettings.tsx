@@ -979,15 +979,29 @@ export default function TvDisplaySettings() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setTickerEnabled((v) => !v)}
+                  disabled={savingSettings}
+                  onClick={() => handleSaveGlobalSettings({ tickerEnabled: !tickerEnabled })}
                   className={cn(
-                    "px-3 py-1 rounded-full text-[11px] font-extrabold border transition-all cursor-pointer",
+                    "px-3 py-1 rounded-full text-[11px] font-extrabold border transition-all cursor-pointer inline-flex items-center gap-2",
                     tickerEnabled
                       ? "bg-emerald-100 text-emerald-800 border-emerald-300"
                       : "bg-white text-slate-500 border-slate-200 hover:bg-slate-100"
                   )}
                 >
-                  {tickerEnabled ? "ATTIVO" : "DISATTIVO"}
+                  <span>{tickerEnabled ? "ATTIVO" : "DISATTIVO"}</span>
+                  <span
+                    className={cn(
+                      "w-7 h-4 rounded-full relative transition-colors inline-block",
+                      tickerEnabled ? "bg-emerald-500" : "bg-slate-300"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "w-3 h-3 rounded-full bg-white shadow-xs absolute top-0.5 transition-all",
+                        tickerEnabled ? "left-[14px]" : "left-0.5"
+                      )}
+                    />
+                  </span>
                 </button>
 
                 <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200 text-[11px] font-bold">
@@ -999,7 +1013,8 @@ export default function TvDisplaySettings() {
                     <button
                       key={opt.sec}
                       type="button"
-                      onClick={() => setTickerSpeed(opt.sec)}
+                      disabled={savingSettings}
+                      onClick={() => handleSaveGlobalSettings({ tickerSpeed: opt.sec })}
                       className={cn(
                         "px-2 py-1 rounded-md transition-colors cursor-pointer",
                         tickerSpeed === opt.sec
@@ -1024,17 +1039,20 @@ export default function TvDisplaySettings() {
               />
               <button
                 type="button"
-                disabled={savingSettings || !settingsDirty}
-                onClick={() => handleSaveGlobalSettings()}
+                disabled={savingSettings || (!settingsDirty && !(tickerText.trim() && !tickerEnabled))}
+                onClick={() => {
+                  const autoEnable = !tickerEnabled && Boolean(tickerText.trim());
+                  handleSaveGlobalSettings(autoEnable ? { tickerEnabled: true } : undefined);
+                }}
                 className={cn(
                   "px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-all shrink-0",
-                  settingsDirty
+                  settingsDirty || (tickerText.trim() && !tickerEnabled)
                     ? "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
                     : "bg-slate-200 text-slate-400 cursor-not-allowed"
                 )}
               >
                 {savingSettings ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                Salva impostazioni
+                {tickerText.trim() && !tickerEnabled ? "Attiva e Salva" : "Salva impostazioni"}
               </button>
             </div>
           </div>

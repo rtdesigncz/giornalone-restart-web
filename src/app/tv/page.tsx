@@ -53,6 +53,7 @@ export default function TvDisplayPage() {
   const [scheduleTick, setScheduleTick] = useState(0);
 
   const lastSigRef = useRef<string>("");
+  const buildIdRef = useRef<string>("");
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tvIdRef = useRef<string>("");
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -88,7 +89,17 @@ export default function TvDisplayPage() {
         cache: "no-store",
       });
       if (!res.ok) return;
-      const data: TvDisplayConfig = await res.json();
+      const data: TvDisplayConfig & { buildId?: string } = await res.json();
+
+      // Auto-reload page when a new app version is deployed to Vercel
+      if (data.buildId) {
+        if (!buildIdRef.current) {
+          buildIdRef.current = data.buildId;
+        } else if (buildIdRef.current !== data.buildId) {
+          window.location.reload();
+          return;
+        }
+      }
 
       const sig = JSON.stringify({
         updatedAt: data.updatedAt || "",
@@ -416,30 +427,41 @@ export default function TvDisplayPage() {
       )}
 
       {/* Optional Scrolling Ticker Bar */}
-      {hasTicker && (
-        <div className="fixed bottom-0 left-0 right-0 z-20 h-12 bg-slate-950/90 border-t border-cyan-500/40 backdrop-blur-md flex items-center overflow-hidden shadow-2xl pointer-events-none">
-          <div className="shrink-0 h-full px-4 bg-gradient-to-r from-cyan-600 to-teal-500 text-white font-black text-xs uppercase tracking-widest flex items-center z-10 shadow-md">
-            AVVISI
-          </div>
-          <div className="flex-1 overflow-hidden relative h-full flex items-center">
-            <div
-              className="flex whitespace-nowrap will-change-transform"
-              style={{
-                animation: `tvMarquee ${tickerSpeed}s linear infinite`,
-              }}
-            >
-              <span className="text-white font-bold text-base tracking-wide px-10">
-                {config.ticker.text}
-              </span>
-              <span className="text-cyan-400 font-black px-2">•</span>
-              <span className="text-white font-bold text-base tracking-wide px-10">
-                {config.ticker.text}
-              </span>
-              <span className="text-cyan-400 font-black px-2">•</span>
+      {hasTicker && (() => {
+        const cleanText = config.ticker.text.trim();
+        // Repeat short notices so the ticker always fills the full 16:9 TV width seamlessly
+        const repeats = Math.max(2, Math.min(8, Math.ceil(90 / Math.max(10, cleanText.length))));
+        const items = Array.from({ length: repeats });
+        return (
+          <div className="fixed bottom-0 left-0 right-0 z-20 h-[52px] bg-slate-950/90 border-t border-cyan-500/50 backdrop-blur-md flex items-center overflow-hidden shadow-2xl pointer-events-none">
+            <div className="shrink-0 h-full px-5 bg-gradient-to-r from-cyan-600 to-teal-500 text-white font-black text-xs uppercase tracking-widest flex items-center z-10 shadow-md">
+              AVVISI
+            </div>
+            <div className="flex-1 overflow-hidden relative h-full flex items-center">
+              <div
+                className="flex w-max will-change-transform"
+                style={{
+                  animation: `tvMarquee ${tickerSpeed}s linear infinite`,
+                }}
+              >
+                {[0, 1].map((half) => (
+                  <div key={half} className="flex items-center shrink-0 min-w-[100vw] justify-around">
+                    {items.map((_, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center text-white font-bold text-lg tracking-wide whitespace-nowrap px-8"
+                      >
+                        <span>{cleanText}</span>
+                        <span className="text-cyan-400 font-black ml-14">•</span>
+                      </span>
+                    ))}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Discreet auto-hiding Fullscreen & Slide Indicator Overlay */}
       <div
