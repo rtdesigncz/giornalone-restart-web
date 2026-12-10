@@ -97,6 +97,7 @@ function makeNewSlot(type: TvColumnSlotType): TvColumnSlot {
     imagePaddingPx: 6,
     qrUrl: "",
     qrLabel: "",
+    qrLayout: "horizontal",
     qrFollowActiveSlide: false,
   };
 }
@@ -1428,26 +1429,54 @@ export default function TvLayoutEditor({
                               />
                               <input
                                 type="text"
-                                maxLength={40}
+                                maxLength={60}
                                 value={slot.qrLabel || ""}
                                 onChange={(e) => updateSlot(slot.id, { qrLabel: e.target.value })}
-                                placeholder="Etichetta sotto il QR (es. Scansiona)"
+                                placeholder="Testo a fianco o sotto al QR"
                                 className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white"
                               />
                             </div>
-                            <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-600 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(slot.qrFollowActiveSlide)}
-                                onChange={(e) =>
-                                  updateSlot(slot.id, { qrFollowActiveSlide: e.target.checked })
-                                }
-                                className="rounded text-brand"
-                              />
-                              <span>
-                                Mostra automaticamente il QR Code della slide attiva (se la slide ne ha uno)
-                              </span>
-                            </label>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="inline-flex items-center rounded-lg bg-white p-0.5 border border-slate-200 text-[10px] font-bold">
+                                <span className="px-1.5 text-slate-400">Stile QR:</span>
+                                <button
+                                  type="button"
+                                  onClick={() => updateSlot(slot.id, { qrLayout: "horizontal" })}
+                                  className={cn(
+                                    "px-2 py-0.5 rounded cursor-pointer",
+                                    slot.qrLayout !== "vertical"
+                                      ? "bg-slate-800 text-white"
+                                      : "text-slate-500 hover:text-slate-800"
+                                  )}
+                                >
+                                  Affiancato
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => updateSlot(slot.id, { qrLayout: "vertical" })}
+                                  className={cn(
+                                    "px-2 py-0.5 rounded cursor-pointer",
+                                    slot.qrLayout === "vertical"
+                                      ? "bg-slate-800 text-white"
+                                      : "text-slate-500 hover:text-slate-800"
+                                  )}
+                                >
+                                  Centrato
+                                </button>
+                              </div>
+
+                              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(slot.qrFollowActiveSlide)}
+                                  onChange={(e) =>
+                                    updateSlot(slot.id, { qrFollowActiveSlide: e.target.checked })
+                                  }
+                                  className="rounded text-brand"
+                                />
+                                <span>Usa QR della slide attiva</span>
+                              </label>
+                            </div>
                           </div>
                         )}
 
@@ -1490,7 +1519,7 @@ export default function TvLayoutEditor({
                             />
                           </div>
 
-                          {(slot.type === "text" || slot.type === "clock") && (
+                          {(slot.type === "text" || slot.type === "clock" || slot.type === "qr") && (
                             <div className="flex items-center gap-1.5">
                               <span className="font-bold text-slate-500 uppercase">Colore testo:</span>
                               <input

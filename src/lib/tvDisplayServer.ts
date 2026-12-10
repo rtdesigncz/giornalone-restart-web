@@ -192,6 +192,7 @@ export function normalizeSlot(raw: any): TvColumnSlot {
     ),
     qrUrl: typeof raw?.qrUrl === "string" ? raw.qrUrl : "",
     qrLabel: typeof raw?.qrLabel === "string" ? raw.qrLabel : "",
+    qrLayout: raw?.qrLayout === "vertical" ? "vertical" : "horizontal",
     qrFollowActiveSlide: Boolean(raw?.qrFollowActiveSlide),
   };
 }

@@ -82,6 +82,7 @@ export interface TvColumnSlot {
   // QR slot fields
   qrUrl?: string;
   qrLabel?: string;
+  qrLayout?: "horizontal" | "vertical";
   qrFollowActiveSlide?: boolean; // if true, shows active slide's QR when available
 }
 

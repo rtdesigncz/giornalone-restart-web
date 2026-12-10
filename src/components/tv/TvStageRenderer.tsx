@@ -558,12 +558,16 @@ export default function TvStageRenderer({
             ) : null;
           }
 
+          const qrVariant =
+            slot.qrLayout === "vertical" ? "slot-vertical" : "slot-horizontal";
+
           return (
             <TvQrBadge
               url={effectiveUrl}
               label={effectiveLabel}
-              size={isPreview ? (slot.size === "sm" ? 32 : 44) : slot.size === "sm" ? 84 : slot.size === "lg" ? 132 : 108}
+              size={140}
               compact={isPreview}
+              variant={qrVariant}
             />
           );
         })()}
