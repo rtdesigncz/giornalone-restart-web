@@ -16,7 +16,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical, Plus, Trash2, Send, Loader2, Pencil, Check, X, Sliders, Sparkles } from "lucide-react";
+import { GripVertical, Plus, Trash2, Send, Loader2, Pencil, Check, X, Sliders, Sparkles, Users, Tag, Tv } from "lucide-react";
 import { cn } from "@/lib/utils";
 import TvDisplaySettings from "./TvDisplaySettings";
 
@@ -82,6 +82,7 @@ function SortableRow({
 // --------------------------------------------
 
 export default function SettingsPage() {
+  const [activeTab, setActiveTab] = useState<"consulenti" | "tipi" | "tv">("consulenti");
   const [consulenti, setConsulenti] = useState<Consulente[]>([]);
   const [tipi, setTipi] = useState<Tipo[]>([]);
   const [loading, setLoading] = useState(false);
@@ -306,9 +307,9 @@ export default function SettingsPage() {
 
   return (
     <div className="min-h-screen bg-slate-50/50 pb-20 font-sans">
-      {/* Top Navbar */}
-      <div className="bg-white border-b border-slate-200 sticky top-0 z-20 shadow-xs backdrop-blur-md bg-white/95">
-        <div className="max-w-[1700px] mx-auto px-4 md:px-8 py-3.5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      {/* Top Header (non-sticky) */}
+      <div className="bg-white border-b border-slate-200 shadow-xs">
+        <div className="max-w-[1700px] mx-auto px-4 md:px-8 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-[#21b5ba]/10 text-[#21b5ba] flex items-center justify-center font-bold shadow-inner shrink-0">
               <Sliders size={20} />
@@ -321,22 +322,69 @@ export default function SettingsPage() {
                 </span>
               </div>
               <p className="text-xs text-slate-500 font-medium">
-                Gestione consulenti, tipologie di abbonamento e preferenze globali
+                Gestione consulenti, tipologie di abbonamento e schermo Smart TV
               </p>
             </div>
           </div>
-          {loading && (
-            <div className="flex items-center gap-2 text-xs font-bold text-[#21b5ba] bg-cyan-50 border border-cyan-200 px-3 py-1.5 rounded-xl shadow-2xs">
-              <Loader2 size={14} className="animate-spin" />
-              Aggiornamento in corso...
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {loading && (
+              <div className="flex items-center gap-2 text-xs font-bold text-[#21b5ba] bg-cyan-50 border border-cyan-200 px-3 py-1.5 rounded-xl shadow-2xs">
+                <Loader2 size={14} className="animate-spin" />
+                Aggiornamento...
+              </div>
+            )}
+
+            {/* Section Tabs */}
+            <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 gap-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab("consulenti")}
+                className={cn(
+                  "px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer",
+                  activeTab === "consulenti"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                )}
+              >
+                <Users size={14} />
+                <span>Consulenti</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("tipi")}
+                className={cn(
+                  "px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer",
+                  activeTab === "tipi"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                )}
+              >
+                <Tag size={14} />
+                <span>Tipi Abbonamento</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("tv")}
+                className={cn(
+                  "px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer",
+                  activeTab === "tv"
+                    ? "bg-brand text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                )}
+              >
+                <Tv size={14} />
+                <span>Schermo Smart TV</span>
+              </button>
             </div>
-          )}
+          </div>
         </div>
       </div>
 
       <div className="max-w-[1700px] mx-auto px-4 md:px-8 pt-6 space-y-6">
 
       {/* CONSULENTI */}
+      {activeTab === "consulenti" && (
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
         <div className="p-6 border-b border-slate-50 flex items-center justify-between bg-slate-50/50">
           <div>
@@ -484,8 +532,10 @@ export default function SettingsPage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* TIPI ABBONAMENTO */}
+      {activeTab === "tipi" && (
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
         <div className="p-6 border-b border-slate-50 flex items-center justify-between bg-slate-50/50">
           <div>
@@ -584,9 +634,10 @@ export default function SettingsPage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* SCHERMO SMART TV (16:9) */}
-      <TvDisplaySettings />
+      {activeTab === "tv" && <TvDisplaySettings />}
     </div>
   </div>
   );

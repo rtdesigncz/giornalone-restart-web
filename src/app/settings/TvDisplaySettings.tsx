@@ -960,7 +960,7 @@ export default function TvDisplaySettings() {
                   <span
                     className={cn(
                       "w-4 h-4 rounded-full bg-white shadow-xs absolute top-0.5 transition-all",
-                      showClock ? "left-4.5" : "left-0.5"
+                      showClock ? "left-[18px]" : "left-0.5"
                     )}
                   />
                 </span>
