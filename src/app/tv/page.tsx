@@ -32,20 +32,22 @@ export default function TvDisplayPage() {
   const [config, setConfig] = useState<TvDisplayConfig>(DEFAULT_TV_CONFIG);
   const [loaded, setLoaded] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [incomingIndex, setIncomingIndex] = useState<number | null>(null);
   const [showControls, setShowControls] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [now, setNow] = useState<Date>(() => new Date());
   const [scheduleTick, setScheduleTick] = useState(0);
-  const [ytRevealed, setYtRevealed] = useState(true);
-  const [prevImageUrl, setPrevImageUrl] = useState<string | null>(null);
+  const [coldStartCurtain, setColdStartCurtain] = useState(false);
 
   const lastSigRef = useRef<string>("");
   const buildIdRef = useRef<string>("");
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const ytRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const ytAdvancedEarlyRef = useRef<boolean>(false);
+  const incomingPromoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const coldStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasBootedFirstSlideRef = useRef<boolean>(false);
+  const nearEndTriggeredRef = useRef<boolean>(false);
   const tvIdRef = useRef<string>("");
-  const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const ytIframeMapRef = useRef<Record<string, HTMLIFrameElement | null>>({});
 
   const activeSlides = useMemo(() => {
     void scheduleTick;
@@ -57,12 +59,67 @@ export default function TvDisplayPage() {
   const activeSlide = activeSlides[safeIndex] || null;
   const activeSlideType = activeSlide ? getSlideType(activeSlide) : null;
 
-  const advanceSlide = useCallback(() => {
-    setCurrentIndex((prev) => {
-      if (activeSlides.length <= 1) return 0;
-      return (prev + 1) % activeSlides.length;
-    });
-  }, [activeSlides.length]);
+  const incomingSlide =
+    incomingIndex !== null && incomingIndex < activeSlides.length
+      ? activeSlides[incomingIndex]
+      : null;
+
+  const fallbackCoverImageUrl = useMemo(() => {
+    const firstImg = activeSlides.find((s) => getSlideType(s) === "image" && s.url);
+    return firstImg?.url || null;
+  }, [activeSlides]);
+
+  // Promote the preloaded incoming deck cleanly (no iframe remount!)
+  const promoteIncoming = useCallback((targetIdx: number) => {
+    if (incomingPromoteTimerRef.current) {
+      clearTimeout(incomingPromoteTimerRef.current);
+      incomingPromoteTimerRef.current = null;
+    }
+    setCurrentIndex(targetIdx);
+    setIncomingIndex(null);
+  }, []);
+
+  // Request advancing to the next slide (uses Dual-Deck A/B preload if next is YouTube with hideIntro)
+  const requestAdvance = useCallback(() => {
+    if (activeSlides.length <= 1) return;
+    const nextIdx = (safeIndex + 1) % activeSlides.length;
+    const nextSlide = activeSlides[nextIdx];
+
+    if (nextSlide && getSlideType(nextSlide) === "youtube" && nextSlide.youtubeHideIntro) {
+      setIncomingIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+    } else {
+      setIncomingIndex(null);
+      setCurrentIndex(nextIdx);
+    }
+  }, [activeSlides, safeIndex]);
+
+  // Preload next YouTube slide ~5s BEFORE the current video ends so there is ZERO black screen between consecutive videos!
+  const handleVideoNearEnd = useCallback(() => {
+    if (nearEndTriggeredRef.current || activeSlides.length <= 1) return;
+    const nextIdx = (safeIndex + 1) % activeSlides.length;
+    const nextSlide = activeSlides[nextIdx];
+    if (nextSlide && getSlideType(nextSlide) === "youtube" && nextSlide.youtubeHideIntro) {
+      nearEndTriggeredRef.current = true;
+      setIncomingIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+    }
+  }, [activeSlides, safeIndex]);
+
+  // When current video ends naturally: if incoming deck is already preloading, keep waiting briefly or promote if ready
+  const handleVideoEnded = useCallback(() => {
+    if (activeSlides.length <= 1) return;
+    const nextIdx = (safeIndex + 1) % activeSlides.length;
+    const nextSlide = activeSlides[nextIdx];
+    if (nextSlide && getSlideType(nextSlide) === "youtube" && nextSlide.youtubeHideIntro) {
+      if (incomingIndex !== nextIdx) {
+        setIncomingIndex(nextIdx);
+      }
+      // Show clean cover instead of black screen only if video #1 ended before video #2 finished its 3.5s intro
+      setColdStartCurtain(true);
+    } else {
+      setIncomingIndex(null);
+      setCurrentIndex(nextIdx);
+    }
+  }, [activeSlides, safeIndex, incomingIndex]);
 
   const fetchConfig = useCallback(async () => {
     try {
@@ -78,7 +135,6 @@ export default function TvDisplayPage() {
       if (!res.ok) return;
       const data: TvDisplayConfig & { buildId?: string } = await res.json();
 
-      // Auto-reload page when a new app version is deployed to Vercel
       if (data.buildId) {
         if (!buildIdRef.current) {
           buildIdRef.current = data.buildId;
@@ -109,12 +165,14 @@ export default function TvDisplayPage() {
           qrLabel: s.qrLabel,
           qrPosition: s.qrPosition,
           youtubeHideIntro: s.youtubeHideIntro,
+          youtubeHideSeconds: s.youtubeHideSeconds,
         })),
       });
 
       if (sig !== lastSigRef.current) {
         lastSigRef.current = sig;
         setConfig(data);
+        setIncomingIndex(null);
         setCurrentIndex((prev) => {
           const nextActiveCount = (data.slides || []).filter((s) => isSlideActiveNow(s)).length;
           if (nextActiveCount === 0) return 0;
@@ -150,6 +208,29 @@ export default function TvDisplayPage() {
     return () => clearInterval(t);
   }, [hasAnyClock]);
 
+  // Reset per-slide near-end flag & hide any cover curtain whenever currentIndex changes cleanly
+  useEffect(() => {
+    nearEndTriggeredRef.current = false;
+
+    // Cold-start curtain ONLY on the very first slide after page open if slide #0 is YouTube with hideIntro
+    if (!hasBootedFirstSlideRef.current && activeSlide) {
+      hasBootedFirstSlideRef.current = true;
+      if (activeSlideType === "youtube" && activeSlide.youtubeHideIntro) {
+        setColdStartCurtain(true);
+        const hideMs = Math.round((activeSlide.youtubeHideSeconds ?? 3.5) * 1000);
+        // Safety fallback if postMessage doesn't arrive on cold start
+        const fb = setTimeout(() => setColdStartCurtain(false), hideMs + 2800);
+        return () => clearTimeout(fb);
+      }
+    } else if (activeSlide) {
+      // Newly promoted slide is already past its intro! Drop any cover immediately
+      setColdStartCurtain(false);
+    }
+
+    return undefined;
+  }, [safeIndex, activeSlide?.id, activeSlideType]);
+
+  // Duration timer for active slide (supports early Dual-Deck preload when next slide is YouTube hideIntro!)
   useEffect(() => {
     if (activeSlides.length <= 1 || !activeSlide) return;
 
@@ -159,64 +240,62 @@ export default function TvDisplayPage() {
         ? activeSlide.durationSeconds
         : null;
 
+    const nextIdx = (safeIndex + 1) % activeSlides.length;
+    const nextSlide = activeSlides[nextIdx];
+    const nextNeedsPreload = Boolean(
+      nextSlide && getSlideType(nextSlide) === "youtube" && nextSlide.youtubeHideIntro
+    );
+    const preloadLeadSec = nextNeedsPreload ? (nextSlide?.youtubeHideSeconds ?? 3.5) + 1.0 : 0;
+
     if (sType === "image") {
-      const ms = Math.max(2, customSec ?? config.intervalSeconds ?? 10) * 1000;
-      const timer = setTimeout(advanceSlide, ms);
+      const totalSec = Math.max(2, customSec ?? config.intervalSeconds ?? 10);
+      // For images, keep showing the image while the next YouTube preloads behind it
+      const waitSec = nextNeedsPreload
+        ? Math.max(2, totalSec - preloadLeadSec)
+        : totalSec;
+      const timer = setTimeout(requestAdvance, waitSec * 1000);
       return () => clearTimeout(timer);
     }
 
+    // Videos / YouTube with explicit custom duration
     if (customSec) {
-      const timer = setTimeout(advanceSlide, Math.max(2, customSec) * 1000);
+      const waitSec = nextNeedsPreload
+        ? Math.max(1.5, customSec - preloadLeadSec)
+        : Math.max(2, customSec);
+      const timer = setTimeout(requestAdvance, waitSec * 1000);
       return () => clearTimeout(timer);
     }
 
     return undefined;
-  }, [activeSlide, activeSlides.length, config.intervalSeconds, safeIndex, advanceSlide]);
+  }, [activeSlide, activeSlides, config.intervalSeconds, safeIndex, requestAdvance]);
 
-  // Remember the last displayed image slide to keep it smoothly visible during YouTube intro curtain
+  // Safety fallback timer for incoming YouTube deck (guarantees promotion even if postMessage is blocked)
   useEffect(() => {
-    if (activeSlide && activeSlideType === "image" && activeSlide.url) {
-      setPrevImageUrl(activeSlide.url);
-    }
-  }, [activeSlide, activeSlideType]);
+    if (incomingIndex === null || !incomingSlide) return;
 
-  // Manage per-slide YouTube intro curtain (optional: hides YouTube's initial ~3.4s controls/title)
-  useEffect(() => {
-    ytAdvancedEarlyRef.current = false;
-    if (ytRevealTimerRef.current) {
-      clearTimeout(ytRevealTimerRef.current);
-      ytRevealTimerRef.current = null;
-    }
-
-    const shouldHide = Boolean(
-      activeSlide && activeSlideType === "youtube" && activeSlide.youtubeHideIntro
-    );
-
-    if (!shouldHide) {
-      setYtRevealed(true);
-      return;
-    }
-
-    setYtRevealed(false);
-    // Safety fallback if a TV browser doesn't emit YouTube postMessage events
+    const hideMs = Math.round((incomingSlide.youtubeHideSeconds ?? 3.5) * 1000);
     const fallbackTimer = setTimeout(() => {
-      setYtRevealed(true);
-    }, 5500);
+      promoteIncoming(incomingIndex);
+    }, hideMs + 3200);
 
     return () => {
       clearTimeout(fallbackTimer);
-      if (ytRevealTimerRef.current) {
-        clearTimeout(ytRevealTimerRef.current);
-        ytRevealTimerRef.current = null;
+      if (incomingPromoteTimerRef.current) {
+        clearTimeout(incomingPromoteTimerRef.current);
+        incomingPromoteTimerRef.current = null;
       }
     };
-  }, [activeSlide?.id, activeSlide?.youtubeHideIntro, activeSlideType, safeIndex]);
+  }, [incomingIndex, incomingSlide?.id, incomingSlide?.youtubeHideSeconds, promoteIncoming]);
 
+  // Unified YouTube postMessage listener distinguishing ACTIVE deck vs INCOMING deck via event.source!
   useEffect(() => {
-    if (activeSlideType !== "youtube") return;
+    const activeIsYt = activeSlideType === "youtube" && Boolean(activeSlide);
+    const incomingIsYt =
+      incomingSlide !== null && getSlideType(incomingSlide) === "youtube";
 
-    const shouldHideIntro = Boolean(activeSlide?.youtubeHideIntro);
-    let lastDuration = 0;
+    if (!activeIsYt && !incomingIsYt) return;
+
+    let activeDuration = 0;
 
     const onMessage = (event: MessageEvent) => {
       if (
@@ -226,54 +305,99 @@ export default function TvDisplayPage() {
       ) {
         return;
       }
-      try {
-        const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
-        const state =
-          data?.event === "onStateChange"
-            ? data?.info
-            : data?.event === "infoDelivery"
-              ? data?.info?.playerState
-              : undefined;
 
-        // Reveal video ~3.4s after it actually starts PLAYING (when YouTube's title/controls fade out)
-        if (shouldHideIntro && state === 1 && !ytRevealTimerRef.current) {
-          ytRevealTimerRef.current = setTimeout(() => {
-            setYtRevealed(true);
-          }, 3400);
+      let data: any;
+      try {
+        data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+      } catch {
+        return;
+      }
+
+      const state =
+        data?.event === "onStateChange"
+          ? data?.info
+          : data?.event === "infoDelivery"
+            ? data?.info?.playerState
+            : undefined;
+
+      const activeWin = activeSlide
+        ? ytIframeMapRef.current[activeSlide.id]?.contentWindow
+        : null;
+      const incomingWin = incomingSlide
+        ? ytIframeMapRef.current[incomingSlide.id]?.contentWindow
+        : null;
+
+      // 1. Messages from INCOMING YouTube deck (preloading behind current slide)
+      if (incomingSlide && incomingIndex !== null && incomingWin && event.source === incomingWin) {
+        if (state === 1 && !incomingPromoteTimerRef.current) {
+          const hideMs = Math.round((incomingSlide.youtubeHideSeconds ?? 3.5) * 1000);
+          incomingPromoteTimerRef.current = setTimeout(() => {
+            promoteIncoming(incomingIndex);
+          }, hideMs);
+        }
+        return;
+      }
+
+      // 2. Messages from ACTIVE YouTube deck
+      if (activeSlide && activeWin && event.source === activeWin) {
+        // Cold-start curtain reveal for slide #0
+        if (coldStartCurtain && state === 1 && !coldStartTimerRef.current) {
+          const hideMs = Math.round((activeSlide.youtubeHideSeconds ?? 3.5) * 1000);
+          coldStartTimerRef.current = setTimeout(() => {
+            setColdStartCurtain(false);
+            coldStartTimerRef.current = null;
+          }, hideMs);
         }
 
-        // Track duration/currentTime to advance 1.2s before end (avoids YouTube end-screen recommendations)
+        // Track duration & currentTime for smooth Dual-Deck preload & clean early cut before YouTube end-screen
         if (data?.event === "infoDelivery" && data?.info) {
           if (typeof data.info.duration === "number" && data.info.duration > 0) {
-            lastDuration = data.info.duration;
+            activeDuration = data.info.duration;
           }
           if (
-            shouldHideIntro &&
             activeSlides.length > 1 &&
-            !ytAdvancedEarlyRef.current &&
-            lastDuration > 6 &&
+            activeDuration > 7 &&
             typeof data.info.currentTime === "number" &&
-            data.info.currentTime > 2 &&
-            lastDuration - data.info.currentTime <= 1.2
+            data.info.currentTime > 2
           ) {
-            ytAdvancedEarlyRef.current = true;
-            advanceSlide();
-            return;
+            const remaining = activeDuration - data.info.currentTime;
+            // Start preloading next YouTube ~5.5s before current video ends!
+            if (remaining <= 5.5 && incomingIndex === null) {
+              handleVideoNearEnd();
+            }
+            // Cut 1.2s before YouTube's end-screen recommendations appear
+            if (activeSlide.youtubeHideIntro && remaining <= 1.2) {
+              handleVideoEnded();
+              return;
+            }
           }
         }
 
-        if (activeSlides.length > 1 && state === 0 && !ytAdvancedEarlyRef.current) {
-          ytAdvancedEarlyRef.current = true;
-          advanceSlide();
+        if (activeSlides.length > 1 && state === 0) {
+          handleVideoEnded();
         }
-      } catch {
-        // Ignore unrelated postMessage frames
       }
     };
 
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [activeSlide?.id, activeSlide?.youtubeHideIntro, activeSlideType, activeSlides.length, advanceSlide]);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      if (coldStartTimerRef.current) {
+        clearTimeout(coldStartTimerRef.current);
+        coldStartTimerRef.current = null;
+      }
+    };
+  }, [
+    activeSlide,
+    activeSlideType,
+    incomingSlide,
+    incomingIndex,
+    activeSlides.length,
+    coldStartCurtain,
+    promoteIncoming,
+    handleVideoNearEnd,
+    handleVideoEnded,
+  ]);
 
   useEffect(() => {
     activeSlides.forEach((s) => {
@@ -319,9 +443,11 @@ export default function TvDisplayPage() {
       if (e.key === "f" || e.key === "F") {
         toggleFullscreen();
       } else if (e.key === "ArrowRight" && activeSlides.length > 1) {
+        setIncomingIndex(null);
         setCurrentIndex((prev) => (prev + 1) % activeSlides.length);
         bumpControls();
       } else if (e.key === "ArrowLeft" && activeSlides.length > 1) {
+        setIncomingIndex(null);
         setCurrentIndex((prev) => (prev - 1 + activeSlides.length) % activeSlides.length);
         bumpControls();
       }
@@ -348,12 +474,14 @@ export default function TvDisplayPage() {
         config={config}
         activeSlides={activeSlides}
         safeIndex={safeIndex}
+        incomingIndex={incomingIndex}
         now={now}
         loaded={loaded}
-        onAdvanceSlide={advanceSlide}
-        ytIframeRef={ytIframeRef}
-        ytRevealed={ytRevealed}
-        prevImageUrl={prevImageUrl}
+        onAdvanceSlide={handleVideoEnded}
+        onVideoNearEnd={handleVideoNearEnd}
+        ytIframeMapRef={ytIframeMapRef}
+        coldStartCurtain={coldStartCurtain}
+        fallbackCoverImageUrl={fallbackCoverImageUrl}
       />
 
       {/* Discreet auto-hiding Fullscreen & Slide Indicator Overlay */}

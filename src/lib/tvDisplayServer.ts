@@ -169,6 +169,12 @@ function normalizeSlide(raw: any): TvSlide {
         ? raw.qrPosition
         : "bottom-right",
     youtubeHideIntro: Boolean(raw?.youtubeHideIntro),
+    youtubeHideSeconds:
+      raw?.youtubeHideSeconds !== undefined &&
+      raw?.youtubeHideSeconds !== null &&
+      Number.isFinite(Number(raw.youtubeHideSeconds))
+        ? Math.max(2, Math.min(8, Math.round(Number(raw.youtubeHideSeconds) * 10) / 10))
+        : 3.5,
   };
 }
 

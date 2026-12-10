@@ -241,6 +241,10 @@ export async function POST(req: NextRequest) {
         qrLabel: null,
         qrPosition: "bottom-right",
         youtubeHideIntro: Boolean(body?.youtubeHideIntro),
+        youtubeHideSeconds:
+          body?.youtubeHideSeconds !== undefined && Number.isFinite(Number(body.youtubeHideSeconds))
+            ? Math.max(2, Math.min(8, Math.round(Number(body.youtubeHideSeconds) * 10) / 10))
+            : 3.5,
       };
 
       const saved = await writeTvConfig(supabase, {
@@ -291,6 +295,10 @@ export async function POST(req: NextRequest) {
         qrLabel: null,
         qrPosition: "bottom-right",
         youtubeHideIntro: Boolean(body?.youtubeHideIntro),
+        youtubeHideSeconds:
+          body?.youtubeHideSeconds !== undefined && Number.isFinite(Number(body.youtubeHideSeconds))
+            ? Math.max(2, Math.min(8, Math.round(Number(body.youtubeHideSeconds) * 10) / 10))
+            : 3.5,
       };
 
       const saved = await writeTvConfig(supabase, {
@@ -396,6 +404,10 @@ export async function PATCH(req: NextRequest) {
             patch.youtubeHideIntro !== undefined
               ? Boolean(patch.youtubeHideIntro)
               : s.youtubeHideIntro,
+          youtubeHideSeconds:
+            patch.youtubeHideSeconds !== undefined && Number.isFinite(Number(patch.youtubeHideSeconds))
+              ? Math.max(2, Math.min(8, Math.round(Number(patch.youtubeHideSeconds) * 10) / 10))
+              : s.youtubeHideSeconds,
         };
       });
     }

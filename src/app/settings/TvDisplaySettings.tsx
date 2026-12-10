@@ -138,6 +138,7 @@ export default function TvDisplaySettings() {
     qrLabel: "",
     qrPosition: "bottom-right" as TvQrPosition,
     youtubeHideIntro: false,
+    youtubeHideSeconds: 3.5,
   });
   const [savingSlide, setSavingSlide] = useState(false);
 
@@ -342,6 +343,7 @@ export default function TvDisplaySettings() {
           name: ytName.trim() || undefined,
           durationSeconds: ytDuration.trim() ? Number(ytDuration) : null,
           youtubeHideIntro: ytHideIntro,
+          youtubeHideSeconds: 3.5,
         }),
       });
       const json = await res.json();
@@ -426,6 +428,7 @@ export default function TvDisplaySettings() {
       qrLabel: slide.qrLabel || "",
       qrPosition: slide.qrPosition || "bottom-right",
       youtubeHideIntro: Boolean(slide.youtubeHideIntro),
+      youtubeHideSeconds: slide.youtubeHideSeconds ?? 3.5,
     });
   };
 
@@ -452,6 +455,7 @@ export default function TvDisplaySettings() {
               qrLabel: slideForm.qrLabel.trim() || null,
               qrPosition: slideForm.qrPosition,
               youtubeHideIntro: slideForm.youtubeHideIntro,
+              youtubeHideSeconds: slideForm.youtubeHideSeconds,
             },
           },
         }),
@@ -791,7 +795,7 @@ export default function TvDisplaySettings() {
                   onChange={(e) => setYtHideIntro(e.target.checked)}
                   className="rounded text-brand"
                 />
-                <span>Nascondi controlli/titolo YouTube all&apos;avvio (~3s) e consigliati finali</span>
+                <span>Nascondi controlli/titolo YouTube all&apos;avvio (3,5s) e consigliati finali</span>
               </label>
             </div>
 
@@ -1020,7 +1024,7 @@ export default function TvDisplaySettings() {
 
                           {sType === "youtube" && slide.youtubeHideIntro && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-[10px] font-bold">
-                              No controlli avvio
+                              No controlli ({slide.youtubeHideSeconds ?? 3.5}s)
                             </span>
                           )}
                         </div>
@@ -1160,24 +1164,49 @@ export default function TvDisplaySettings() {
 
               {/* YouTube Clean Intro Option */}
               {getSlideType(editingSlide) === "youtube" && (
-                <label className="flex items-start gap-3 p-3.5 rounded-2xl border border-red-200 bg-red-50/50 cursor-pointer hover:bg-red-50 transition-colors">
-                  <input
-                    type="checkbox"
-                    checked={slideForm.youtubeHideIntro}
-                    onChange={(e) =>
-                      setSlideForm((p) => ({ ...p, youtubeHideIntro: e.target.checked }))
-                    }
-                    className="mt-0.5 rounded text-red-600"
-                  />
-                  <div>
-                    <span className="text-xs font-extrabold text-red-950 block">
-                      Nascondi controlli e titolo YouTube all&apos;avvio (~3s)
-                    </span>
-                    <span className="text-[11px] text-red-900/80 block mt-0.5">
-                      Tiene visibile la slide precedente per i primi ~3,4 secondi mentre i controlli YouTube spariscono, poi rivela il video in dissolvenza e chiude 1s prima della fine per evitare i video consigliati.
-                    </span>
-                  </div>
-                </label>
+                <div className="p-3.5 rounded-2xl border border-red-200 bg-red-50/50 space-y-2.5">
+                  <label className="flex items-start gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={slideForm.youtubeHideIntro}
+                      onChange={(e) =>
+                        setSlideForm((p) => ({ ...p, youtubeHideIntro: e.target.checked }))
+                      }
+                      className="mt-0.5 rounded text-red-600"
+                    />
+                    <div>
+                      <span className="text-xs font-extrabold text-red-950 block">
+                        Nascondi controlli e titolo YouTube all&apos;avvio ({slideForm.youtubeHideSeconds}s)
+                      </span>
+                      <span className="text-[11px] text-red-900/80 block mt-0.5">
+                        Pre-carica il video dietro le quinte mentre la slide o il video precedente resta visibile (zero schermo nero), poi entra pulito appena i controlli YouTube spariscono.
+                      </span>
+                    </div>
+                  </label>
+
+                  {slideForm.youtubeHideIntro && (
+                    <div className="flex items-center gap-2 pl-6">
+                      <span className="text-[11px] font-bold text-red-900">Attesa controlli:</span>
+                      {[3.5, 4, 4.5, 5].map((sec) => (
+                        <button
+                          key={sec}
+                          type="button"
+                          onClick={() =>
+                            setSlideForm((p) => ({ ...p, youtubeHideSeconds: sec }))
+                          }
+                          className={cn(
+                            "px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-all",
+                            slideForm.youtubeHideSeconds === sec
+                              ? "bg-red-600 text-white border-red-600 shadow-xs"
+                              : "bg-white text-red-800 border-red-200 hover:bg-red-100"
+                          )}
+                        >
+                          {String(sec).replace(".", ",")}s
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
 
               {/* Scheduling */}

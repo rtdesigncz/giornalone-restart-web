@@ -116,26 +116,30 @@ interface TvStageRendererProps {
   config: TvDisplayConfig;
   activeSlides: TvSlide[];
   safeIndex: number;
+  incomingIndex?: number | null;
   now: Date;
   loaded?: boolean;
   isPreview?: boolean;
   onAdvanceSlide?: () => void;
-  ytIframeRef?: React.MutableRefObject<HTMLIFrameElement | null>;
-  ytRevealed?: boolean;
-  prevImageUrl?: string | null;
+  onVideoNearEnd?: () => void;
+  ytIframeMapRef?: React.MutableRefObject<Record<string, HTMLIFrameElement | null>>;
+  coldStartCurtain?: boolean;
+  fallbackCoverImageUrl?: string | null;
 }
 
 export default function TvStageRenderer({
   config,
   activeSlides,
   safeIndex,
+  incomingIndex = null,
   now,
   loaded = true,
   isPreview = false,
   onAdvanceSlide,
-  ytIframeRef,
-  ytRevealed = true,
-  prevImageUrl = null,
+  onVideoNearEnd,
+  ytIframeMapRef,
+  coldStartCurtain = false,
+  fallbackCoverImageUrl = null,
 }: TvStageRendererProps) {
   const activeSlide = activeSlides[safeIndex] || null;
   const activeSlideType = activeSlide ? getSlideType(activeSlide) : null;
@@ -198,6 +202,7 @@ export default function TvStageRenderer({
         ) : null
       ) : (
         <>
+          {/* Images (kept mounted for smooth crossfade; active sits at z-20 above any preloading YouTube deck at z-10) */}
           {activeSlides.map((slide, idx) => {
             if (getSlideType(slide) !== "image") return null;
             const isActive = idx === safeIndex;
@@ -211,82 +216,120 @@ export default function TvStageRenderer({
                   activeSlides.length > 1 && !isPreview
                     ? "transition-opacity duration-700 ease-in-out"
                     : ""
-                } ${isActive ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"}`}
+                } ${isActive ? "opacity-100 z-20" : "opacity-0 z-0 pointer-events-none"}`}
               />
             );
           })}
 
-          {activeSlide && activeSlideType === "video" && (
-            <video
-              key={`${activeSlide.id}_${safeIndex}`}
-              src={activeSlide.url}
-              autoPlay={!isPreview}
-              muted
-              playsInline
-              loop={isSingle}
-              onEnded={() => {
-                if (!isPreview && !isSingle && onAdvanceSlide) onAdvanceSlide();
-              }}
-              onError={() => {
-                if (!isPreview && !isSingle && onAdvanceSlide) {
-                  setTimeout(onAdvanceSlide, 2000);
-                }
-              }}
-              className={`absolute inset-0 w-full h-full z-10 ${fitClass}`}
-            />
-          )}
-
-          {activeSlide && activeSlideType === "youtube" && activeSlide.youtubeId && (
-            isPreview ? (
-              <img
-                src={getYouTubeThumbnail(activeSlide.youtubeId)}
-                alt={activeSlide.name}
-                className="absolute inset-0 w-full h-full object-cover z-10"
+          {/* MP4 / WebM Videos (mounted when active OR preloading as incoming; stable key prevents reload!) */}
+          {activeSlides.map((slide, idx) => {
+            if (getSlideType(slide) !== "video") return null;
+            const isActive = idx === safeIndex;
+            const isIncoming = incomingIndex !== null && idx === incomingIndex;
+            if (!isActive && !isIncoming) return null;
+            return (
+              <video
+                key={slide.id}
+                src={slide.url}
+                autoPlay={!isPreview}
+                muted
+                playsInline
+                loop={isSingle}
+                onTimeUpdate={(e) => {
+                  if (isPreview || !isActive || isSingle || !onVideoNearEnd) return;
+                  const v = e.currentTarget;
+                  if (v.duration > 7 && v.duration - v.currentTime <= 5.0) {
+                    onVideoNearEnd();
+                  }
+                }}
+                onEnded={() => {
+                  if (!isPreview && isActive && !isSingle && onAdvanceSlide) onAdvanceSlide();
+                }}
+                onError={() => {
+                  if (!isPreview && isActive && !isSingle && onAdvanceSlide) {
+                    setTimeout(onAdvanceSlide, 2000);
+                  }
+                }}
+                className={`absolute inset-0 w-full h-full ${fitClass} ${
+                  isActive ? "z-20 opacity-100" : "z-10 opacity-100 pointer-events-none"
+                }`}
               />
-            ) : (
-              <>
-                <iframe
-                  ref={ytIframeRef}
-                  key={`${activeSlide.id}_${safeIndex}`}
-                  src={`https://www.youtube.com/embed/${encodeURIComponent(
-                    activeSlide.youtubeId
-                  )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&iv_load_policy=3&loop=${
-                    isSingle ? 1 : 0
-                  }&playlist=${encodeURIComponent(activeSlide.youtubeId)}`}
-                  title={activeSlide.name}
-                  allow="autoplay; encrypted-media; fullscreen"
-                  allowFullScreen
-                  onLoad={() => {
-                    try {
-                      ytIframeRef?.current?.contentWindow?.postMessage(
-                        JSON.stringify({ event: "listening" }),
-                        "*"
-                      );
-                    } catch {
-                      // Ignore cross-origin
-                    }
-                  }}
-                  className="absolute inset-0 w-full h-full z-10 border-0 pointer-events-none"
+            );
+          })}
+
+          {/* YouTube Videos (Dual-Deck A/B: incoming preloads at z-10 behind active deck at z-20, zero remount on promote!) */}
+          {activeSlides.map((slide, idx) => {
+            if (getSlideType(slide) !== "youtube" || !slide.youtubeId) return null;
+            const isActive = idx === safeIndex;
+            const isIncoming = incomingIndex !== null && idx === incomingIndex;
+            if (!isActive && !isIncoming) return null;
+
+            if (isPreview) {
+              return (
+                <img
+                  key={slide.id}
+                  src={getYouTubeThumbnail(slide.youtubeId)}
+                  alt={slide.name}
+                  className="absolute inset-0 w-full h-full object-cover z-20"
                 />
-                {/* Optional smooth curtain hiding YouTube's initial controls/title (~3.4s) */}
-                {activeSlide.youtubeHideIntro && (
-                  <div
-                    className={`absolute inset-0 z-[15] bg-black transition-opacity duration-700 ease-in-out pointer-events-none ${
-                      ytRevealed ? "opacity-0" : "opacity-100"
-                    }`}
-                  >
-                    {prevImageUrl && (
-                      <img
-                        src={prevImageUrl}
-                        alt=""
-                        draggable={false}
-                        className={`w-full h-full ${fitClass}`}
-                      />
-                    )}
-                  </div>
-                )}
-              </>
-            )
+              );
+            }
+
+            return (
+              <iframe
+                key={slide.id}
+                ref={(el) => {
+                  if (ytIframeMapRef) ytIframeMapRef.current[slide.id] = el;
+                }}
+                src={`https://www.youtube.com/embed/${encodeURIComponent(
+                  slide.youtubeId
+                )}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&iv_load_policy=3&loop=${
+                  isSingle ? 1 : 0
+                }&playlist=${encodeURIComponent(slide.youtubeId)}`}
+                title={slide.name}
+                allow="autoplay; encrypted-media; fullscreen"
+                allowFullScreen
+                onLoad={(e) => {
+                  try {
+                    e.currentTarget.contentWindow?.postMessage(
+                      JSON.stringify({ event: "listening" }),
+                      "*"
+                    );
+                  } catch {
+                    // Ignore cross-origin
+                  }
+                }}
+                className={`absolute inset-0 w-full h-full border-0 pointer-events-none ${
+                  isActive ? "z-20" : "z-10"
+                }`}
+              />
+            );
+          })}
+
+          {/* Cold-start cover (only on initial TV load if slide #0 is a YouTube video with hideIntro): shows image or Club Logo instead of black screen */}
+          {!isPreview && (
+            <div
+              className={`absolute inset-0 z-[25] flex items-center justify-center transition-opacity duration-700 ease-in-out pointer-events-none ${
+                coldStartCurtain ? "opacity-100" : "opacity-0"
+              }`}
+              style={{ backgroundColor: frame?.bgColor || "#0f172a" }}
+            >
+              {fallbackCoverImageUrl ? (
+                <img
+                  src={fallbackCoverImageUrl}
+                  alt=""
+                  draggable={false}
+                  className={`w-full h-full ${fitClass}`}
+                />
+              ) : logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt="Logo"
+                  draggable={false}
+                  className="max-w-[38%] max-h-[38%] object-contain opacity-95"
+                />
+              ) : null}
+            </div>
           )}
         </>
       );
