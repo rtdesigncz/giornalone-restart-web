@@ -4,17 +4,15 @@ export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
+import { TvFitMode, TvSlide, extractYouTubeId } from "@/lib/tvDisplay";
 import {
-  DEFAULT_TV_TICKER,
-  TvFitMode,
-  TvSlide,
-  extractYouTubeId,
-} from "@/lib/tvDisplay";
-import {
+  ASSETS_DIR,
   BUCKET_NAME,
   ensureBucket,
   getAdminClient,
   getTvOnlineStatus,
+  normalizeFrame,
+  normalizeTicker,
   readTvConfig,
   recordTvHeartbeat,
   sanitizeFilename,
@@ -26,9 +24,6 @@ function isAuthed(req: NextRequest): boolean {
 }
 
 // GET /api/tv-display (public for Smart TVs & Settings)
-// Optional query params:
-//  - tvId=<id>&mode=tv|lite : records heartbeat for "TV online" indicator
-//  - includeStatus=1 : appends onlineStatus object (used by Settings UI)
 export async function GET(req: NextRequest) {
   const supabase = getAdminClient();
   try {
@@ -65,9 +60,12 @@ export async function GET(req: NextRequest) {
 
 // POST /api/tv-display (auth required)
 // Actions:
-//  - sign-upload: returns signed URL for direct image/MP4 upload to Supabase Storage
-//  - register-slide: saves uploaded image/video slide into config
-//  - add-youtube: adds a YouTube video slide into config (zero storage used)
+//  - sign-upload: signed URL for slide image/MP4
+//  - register-slide: saves slide image/video
+//  - add-youtube: saves YouTube video slide
+//  - sign-asset: signed URL for frame logo or sideImage (PNG/JPG/WebP)
+//  - set-asset: saves logo or sideImage into config.frame (deleting previous asset)
+//  - remove-asset: deletes logo or sideImage from Storage and config.frame
 export async function POST(req: NextRequest) {
   if (!isAuthed(req)) {
     return NextResponse.json({ error: "Non autorizzato" }, { status: 401 });
@@ -100,6 +98,76 @@ export async function POST(req: NextRequest) {
         signedUrl: signed.signedUrl,
         publicUrl: pub.publicUrl,
       });
+    }
+
+    if (action === "sign-asset") {
+      const assetType = body?.assetType === "sideImage" ? "sideImage" : "logo";
+      const filename = String(body?.filename || `${assetType}.png`);
+      const { safeBase, ext } = sanitizeFilename(filename);
+      const safeExt = ["png", "jpg", "jpeg", "webp"].includes(ext) ? ext : "png";
+      const path = `${ASSETS_DIR}/${assetType}_${Date.now()}_${safeBase}.${safeExt}`;
+
+      const { data: signed, error: signErr } = await supabase.storage
+        .from(BUCKET_NAME)
+        .createSignedUploadUrl(path);
+      if (signErr || !signed) throw signErr || new Error("Impossibile generare URL di upload");
+
+      const { data: pub } = supabase.storage.from(BUCKET_NAME).getPublicUrl(path);
+      return NextResponse.json({
+        path,
+        token: signed.token,
+        signedUrl: signed.signedUrl,
+        publicUrl: pub.publicUrl,
+      });
+    }
+
+    if (action === "set-asset") {
+      const assetType = body?.assetType === "sideImage" ? "sideImage" : "logo";
+      const path = String(body?.path || "").trim();
+      if (!path || !path.startsWith(`${ASSETS_DIR}/`)) {
+        return NextResponse.json({ error: "Percorso immagine cornice non valido" }, { status: 400 });
+      }
+
+      const { data: pub } = supabase.storage.from(BUCKET_NAME).getPublicUrl(path);
+      const config = await readTvConfig(supabase);
+
+      const prevPath = assetType === "logo" ? config.frame.logoPath : config.frame.sideImagePath;
+      if (prevPath && prevPath !== path) {
+        await supabase.storage.from(BUCKET_NAME).remove([prevPath]).catch(() => {});
+      }
+
+      const nextFrame =
+        assetType === "logo"
+          ? { ...config.frame, logoUrl: pub.publicUrl, logoPath: path }
+          : { ...config.frame, sideImageUrl: pub.publicUrl, sideImagePath: path };
+
+      const saved = await writeTvConfig(supabase, {
+        ...config,
+        frame: nextFrame,
+      });
+
+      return NextResponse.json({ ok: true, config: saved });
+    }
+
+    if (action === "remove-asset") {
+      const assetType = body?.assetType === "sideImage" ? "sideImage" : "logo";
+      const config = await readTvConfig(supabase);
+      const prevPath = assetType === "logo" ? config.frame.logoPath : config.frame.sideImagePath;
+      if (prevPath) {
+        await supabase.storage.from(BUCKET_NAME).remove([prevPath]).catch(() => {});
+      }
+
+      const nextFrame =
+        assetType === "logo"
+          ? { ...config.frame, logoUrl: null, logoPath: null }
+          : { ...config.frame, sideImageUrl: null, sideImagePath: null };
+
+      const saved = await writeTvConfig(supabase, {
+        ...config,
+        frame: nextFrame,
+      });
+
+      return NextResponse.json({ ok: true, config: saved });
     }
 
     if (action === "register-slide") {
@@ -206,7 +274,6 @@ export async function POST(req: NextRequest) {
 }
 
 // PATCH /api/tv-display (auth required)
-// Supports updating: intervalSeconds, fitMode, showClock, ticker, slideOrder, and updateSlide
 export async function PATCH(req: NextRequest) {
   if (!isAuthed(req)) {
     return NextResponse.json({ error: "Non autorizzato" }, { status: 401 });
@@ -306,21 +373,13 @@ export async function PATCH(req: NextRequest) {
 
     const nextTicker =
       body?.ticker && typeof body.ticker === "object"
-        ? {
-            enabled:
-              body.ticker.enabled !== undefined
-                ? Boolean(body.ticker.enabled)
-                : config.ticker.enabled,
-            text:
-              body.ticker.text !== undefined
-                ? String(body.ticker.text || "").trim()
-                : config.ticker.text,
-            speedSeconds:
-              body.ticker.speedSeconds !== undefined
-                ? Math.max(10, Math.min(90, Math.round(Number(body.ticker.speedSeconds) || DEFAULT_TV_TICKER.speedSeconds)))
-                : config.ticker.speedSeconds,
-          }
+        ? normalizeTicker({ ...config.ticker, ...body.ticker })
         : config.ticker;
+
+    const nextFrame =
+      body?.frame && typeof body.frame === "object"
+        ? normalizeFrame({ ...config.frame, ...body.frame }, nextTicker.enabled)
+        : config.frame;
 
     const saved = await writeTvConfig(supabase, {
       ...config,
@@ -328,6 +387,7 @@ export async function PATCH(req: NextRequest) {
       fitMode: nextFitMode,
       showClock: nextShowClock,
       ticker: nextTicker,
+      frame: nextFrame,
       slides: nextSlides,
     });
 

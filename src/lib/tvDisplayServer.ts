@@ -3,12 +3,17 @@ import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
 import {
   DEFAULT_TV_CONFIG,
+  DEFAULT_TV_FRAME,
   DEFAULT_TV_TICKER,
   TvDeviceHeartbeat,
   TvDisplayConfig,
   TvFitMode,
+  TvFrameConfig,
+  TvLayoutMode,
   TvOnlineStatus,
   TvSlide,
+  TvTickerBadgeIcon,
+  TvTickerConfig,
 } from "./tvDisplay";
 
 const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -16,14 +21,27 @@ const SB_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 
 export const BUCKET_NAME = "tv-display";
 export const CONFIGS_DIR = "configs";
+export const ASSETS_DIR = "assets";
 export const HEARTBEATS_DIR = "heartbeats";
 export const LEGACY_CONFIG_PATH = "config.json";
 export const ALLOWED_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp"]);
 export const ALLOWED_VIDEO_EXTS = new Set(["mp4", "webm"]);
 export const ALLOWED_EXTS = new Set([...ALLOWED_IMAGE_EXTS, ...ALLOWED_VIDEO_EXTS]);
 
-const ONLINE_WINDOW_MS = 90_000; // Consider a TV online if it pinged in the last 90s
-const STALE_HEARTBEAT_MS = 24 * 60 * 60 * 1000; // Clean up heartbeats older than 24h
+const VALID_BADGE_ICONS = new Set<TvTickerBadgeIcon>([
+  "none",
+  "megaphone",
+  "info",
+  "star",
+  "bell",
+  "calendar",
+  "zap",
+  "flame",
+  "sparkles",
+]);
+
+const ONLINE_WINDOW_MS = 90_000;
+const STALE_HEARTBEAT_MS = 24 * 60 * 60 * 1000;
 
 export function getAdminClient() {
   return createClient(SB_URL, SB_SERVICE_ROLE_KEY, {
@@ -68,6 +86,13 @@ export async function ensureBucket(supabase: ReturnType<typeof getAdminClient>) 
       ],
     });
   }
+}
+
+function safeHex(val: unknown, fallback: string): string {
+  if (typeof val === "string" && /^#[0-9a-fA-F]{3,8}$/.test(val.trim())) {
+    return val.trim();
+  }
+  return fallback;
 }
 
 function normalizeSlide(raw: any): TvSlide {
@@ -121,6 +146,68 @@ function normalizeSlide(raw: any): TvSlide {
   };
 }
 
+export function normalizeTicker(raw: any): TvTickerConfig {
+  const iconCandidate = String(raw?.badgeIcon || DEFAULT_TV_TICKER.badgeIcon) as TvTickerBadgeIcon;
+  return {
+    enabled: Boolean(raw?.enabled),
+    text: typeof raw?.text === "string" ? raw.text : "",
+    subtitle: typeof raw?.subtitle === "string" ? raw.subtitle : "",
+    mode: raw?.mode === "static" ? "static" : "marquee",
+    speedSeconds: Math.max(
+      10,
+      Math.min(90, Math.round(Number(raw?.speedSeconds) || DEFAULT_TV_TICKER.speedSeconds))
+    ),
+    position: raw?.position === "top" ? "top" : "bottom",
+    bgColor: safeHex(raw?.bgColor, DEFAULT_TV_TICKER.bgColor),
+    textColor: safeHex(raw?.textColor, DEFAULT_TV_TICKER.textColor),
+    badgeBgColor: safeHex(raw?.badgeBgColor, DEFAULT_TV_TICKER.badgeBgColor),
+    badgeTextColor: safeHex(raw?.badgeTextColor, DEFAULT_TV_TICKER.badgeTextColor),
+    badgeText:
+      typeof raw?.badgeText === "string" ? raw.badgeText : DEFAULT_TV_TICKER.badgeText,
+    badgeIcon: VALID_BADGE_ICONS.has(iconCandidate)
+      ? iconCandidate
+      : DEFAULT_TV_TICKER.badgeIcon,
+    showBadge: raw?.showBadge === false ? false : true,
+  };
+}
+
+export function normalizeFrame(raw: any, tickerEnabledFallback = false): TvFrameConfig {
+  const rawMode = raw?.mode;
+  const mode: TvLayoutMode =
+    rawMode === "l-frame" || rawMode === "bar" || rawMode === "fullscreen"
+      ? rawMode
+      : tickerEnabledFallback
+        ? "bar"
+        : "fullscreen";
+
+  return {
+    mode,
+    sidePosition: raw?.sidePosition === "right" ? "right" : "left",
+    barPosition: raw?.barPosition === "top" ? "top" : "bottom",
+    sizePercent: Math.max(
+      16,
+      Math.min(30, Math.round(Number(raw?.sizePercent) || DEFAULT_TV_FRAME.sizePercent))
+    ),
+    bgColor: safeHex(raw?.bgColor, DEFAULT_TV_FRAME.bgColor),
+    textColor: safeHex(raw?.textColor, DEFAULT_TV_FRAME.textColor),
+    accentColor: safeHex(raw?.accentColor, DEFAULT_TV_FRAME.accentColor),
+    logoUrl: typeof raw?.logoUrl === "string" && raw.logoUrl.trim() ? raw.logoUrl.trim() : null,
+    logoPath: typeof raw?.logoPath === "string" && raw.logoPath.trim() ? raw.logoPath.trim() : null,
+    sideImageUrl:
+      typeof raw?.sideImageUrl === "string" && raw.sideImageUrl.trim()
+        ? raw.sideImageUrl.trim()
+        : null,
+    sideImagePath:
+      typeof raw?.sideImagePath === "string" && raw.sideImagePath.trim()
+        ? raw.sideImagePath.trim()
+        : null,
+    sideTitle: typeof raw?.sideTitle === "string" ? raw.sideTitle : "",
+    sideSubtitle: typeof raw?.sideSubtitle === "string" ? raw.sideSubtitle : "",
+    sideQrUrl: typeof raw?.sideQrUrl === "string" ? raw.sideQrUrl : "",
+    sideQrLabel: typeof raw?.sideQrLabel === "string" ? raw.sideQrLabel : "",
+  };
+}
+
 function parseConfigJson(text: string): TvDisplayConfig {
   const parsed = JSON.parse(text);
   const slides: TvSlide[] = Array.isArray(parsed?.slides)
@@ -129,20 +216,15 @@ function parseConfigJson(text: string): TvDisplayConfig {
   const intervalSeconds = Math.max(2, Math.min(600, Number(parsed?.intervalSeconds) || 10));
   const fitMode: TvFitMode = parsed?.fitMode === "cover" ? "cover" : "contain";
   const showClock = Boolean(parsed?.showClock);
-  const ticker = {
-    enabled: Boolean(parsed?.ticker?.enabled),
-    text: typeof parsed?.ticker?.text === "string" ? parsed.ticker.text : "",
-    speedSeconds: Math.max(
-      10,
-      Math.min(90, Number(parsed?.ticker?.speedSeconds) || DEFAULT_TV_TICKER.speedSeconds)
-    ),
-  };
+  const ticker = normalizeTicker(parsed?.ticker);
+  const frame = normalizeFrame(parsed?.frame, ticker.enabled);
 
   return {
     intervalSeconds,
     fitMode,
     showClock,
     ticker,
+    frame,
     updatedAt: typeof parsed?.updatedAt === "string" ? parsed.updatedAt : "",
     slides,
   };
@@ -164,12 +246,22 @@ export async function readTvConfig(
   const targetPath = latestJson ? `${CONFIGS_DIR}/${latestJson.name}` : LEGACY_CONFIG_PATH;
   const { data, error } = await supabase.storage.from(BUCKET_NAME).download(targetPath);
   if (error || !data) {
-    return { ...DEFAULT_TV_CONFIG, ticker: { ...DEFAULT_TV_TICKER }, slides: [] };
+    return {
+      ...DEFAULT_TV_CONFIG,
+      ticker: { ...DEFAULT_TV_TICKER },
+      frame: { ...DEFAULT_TV_FRAME },
+      slides: [],
+    };
   }
   try {
     return parseConfigJson(await data.text());
   } catch {
-    return { ...DEFAULT_TV_CONFIG, ticker: { ...DEFAULT_TV_TICKER }, slides: [] };
+    return {
+      ...DEFAULT_TV_CONFIG,
+      ticker: { ...DEFAULT_TV_TICKER },
+      frame: { ...DEFAULT_TV_FRAME },
+      slides: [],
+    };
   }
 }
 
@@ -178,18 +270,14 @@ export async function writeTvConfig(
   config: TvDisplayConfig
 ): Promise<TvDisplayConfig> {
   await ensureBucket(supabase);
+  const ticker = normalizeTicker(config.ticker);
+  const frame = normalizeFrame(config.frame, ticker.enabled);
   const next: TvDisplayConfig = {
     intervalSeconds: Math.max(2, Math.min(600, Number(config.intervalSeconds) || 10)),
     fitMode: config.fitMode === "cover" ? "cover" : "contain",
     showClock: Boolean(config.showClock),
-    ticker: {
-      enabled: Boolean(config.ticker?.enabled),
-      text: typeof config.ticker?.text === "string" ? config.ticker.text.trim() : "",
-      speedSeconds: Math.max(
-        10,
-        Math.min(90, Math.round(Number(config.ticker?.speedSeconds) || DEFAULT_TV_TICKER.speedSeconds))
-      ),
-    },
+    ticker,
+    frame,
     slides: (config.slides || []).map(normalizeSlide),
     updatedAt: new Date().toISOString(),
   };
@@ -235,7 +323,7 @@ export async function recordTvHeartbeat(
       cacheControl: "0",
     });
   } catch {
-    // Non-critical telemetry; never fail the TV request
+    // Non-critical telemetry
   }
 }
 

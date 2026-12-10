@@ -33,13 +33,14 @@ import {
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_TV_CONFIG,
-  TV_INTERVAL_PRESETS,
   TV_QR_POSITIONS,
   TvDisplayConfig,
   TvFitMode,
+  TvFrameConfig,
   TvOnlineStatus,
   TvQrPosition,
   TvSlide,
+  TvTickerConfig,
   analyzeAspectRatio,
   extractYouTubeId,
   getSlideScheduleStatus,
@@ -48,6 +49,7 @@ import {
   getYouTubeThumbnail,
 } from "@/lib/tvDisplay";
 import TvQrBadge from "@/components/tv/TvQrBadge";
+import TvLayoutEditor from "./TvLayoutEditor";
 
 const MAX_UPLOAD_BYTES = 45 * 1024 * 1024; // 45 MB
 
@@ -112,14 +114,6 @@ export default function TvDisplaySettings() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
-
-  // General playback settings
-  const [intervalInput, setIntervalInput] = useState<string>("10");
-  const [fitMode, setFitMode] = useState<TvFitMode>("contain");
-  const [showClock, setShowClock] = useState<boolean>(false);
-  const [tickerEnabled, setTickerEnabled] = useState<boolean>(false);
-  const [tickerText, setTickerText] = useState<string>("");
-  const [tickerSpeed, setTickerSpeed] = useState<number>(28);
   const [isDragging, setIsDragging] = useState(false);
 
   // Add YouTube state
@@ -190,12 +184,6 @@ export default function TvDisplaySettings() {
       if (!res.ok) throw new Error("Impossibile caricare la configurazione TV");
       const data = await res.json();
       setConfig(data);
-      setIntervalInput(String(data.intervalSeconds || 10));
-      setFitMode(data.fitMode === "cover" ? "cover" : "contain");
-      setShowClock(Boolean(data.showClock));
-      setTickerEnabled(Boolean(data.ticker?.enabled));
-      setTickerText(data.ticker?.text || "");
-      setTickerSpeed(Number(data.ticker?.speedSeconds) || 28);
       if (data.onlineStatus) setOnlineStatus(data.onlineStatus);
     } catch (e: any) {
       if (!silent) showToast("error", e?.message || "Errore nel caricamento impostazioni TV");
@@ -365,51 +353,24 @@ export default function TvDisplaySettings() {
     }
   };
 
-  const handleSaveGlobalSettings = async (overrides?: {
-    intervalSeconds?: number;
-    fitMode?: TvFitMode;
-    showClock?: boolean;
-    tickerEnabled?: boolean;
-    tickerText?: string;
-    tickerSpeed?: number;
+  const handleSaveLayoutSettings = async (payload: {
+    intervalSeconds: number;
+    fitMode: TvFitMode;
+    showClock: boolean;
+    ticker: TvTickerConfig;
+    frame: TvFrameConfig;
   }) => {
-    const parsedInterval = Math.max(
-      2,
-      Math.min(600, Math.round(Number(overrides?.intervalSeconds ?? intervalInput) || 10))
-    );
-    const nextFit = overrides?.fitMode ?? fitMode;
-    const nextClock = overrides?.showClock ?? showClock;
-    const nextTickerEnabled = overrides?.tickerEnabled ?? tickerEnabled;
-    const nextTickerText = overrides?.tickerText ?? tickerText;
-    const nextTickerSpeed = overrides?.tickerSpeed ?? tickerSpeed;
-
-    setIntervalInput(String(parsedInterval));
-    setFitMode(nextFit);
-    setShowClock(nextClock);
-    setTickerEnabled(nextTickerEnabled);
-    setTickerText(nextTickerText);
-    setTickerSpeed(nextTickerSpeed);
     setSavingSettings(true);
-
     try {
       const res = await fetch("/api/tv-display", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          intervalSeconds: parsedInterval,
-          fitMode: nextFit,
-          showClock: nextClock,
-          ticker: {
-            enabled: nextTickerEnabled,
-            text: nextTickerText,
-            speedSeconds: nextTickerSpeed,
-          },
-        }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error || "Errore salvataggio");
       setConfig(json.config);
-      showToast("success", "Impostazioni Smart TV salvate!");
+      showToast("success", "Layout e impostazioni Smart TV salvati! Le TV si aggiorneranno entro 20s.");
     } catch (e: any) {
       showToast("error", e?.message || "Errore salvataggio impostazioni TV");
     } finally {
@@ -548,14 +509,7 @@ export default function TvDisplaySettings() {
 
   const activeNowCount = config.slides.filter((s) => getSlideScheduleStatus(s).active).length;
   const ytPreviewId = extractYouTubeId(ytUrl);
-
-  const settingsDirty =
-    Number(intervalInput) !== config.intervalSeconds ||
-    fitMode !== config.fitMode ||
-    showClock !== config.showClock ||
-    tickerEnabled !== config.ticker.enabled ||
-    tickerText.trim() !== (config.ticker.text || "").trim() ||
-    tickerSpeed !== config.ticker.speedSeconds;
+  const fitMode = config.fitMode;
 
   return (
     <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
@@ -854,209 +808,14 @@ export default function TvDisplaySettings() {
           </div>
         </div>
 
-        {/* Playback + Clock + Ticker Settings */}
-        <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-4 space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            {/* Default Interval */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <Clock size={14} className="text-brand" />
-                Intervallo predefinito
-              </label>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {TV_INTERVAL_PRESETS.map((sec) => {
-                  const active = Number(intervalInput) === sec;
-                  return (
-                    <button
-                      key={sec}
-                      type="button"
-                      onClick={() => handleSaveGlobalSettings({ intervalSeconds: sec })}
-                      disabled={savingSettings}
-                      className={cn(
-                        "px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer",
-                        active
-                          ? "bg-brand text-white border-brand shadow-xs"
-                          : "bg-white text-slate-600 border-slate-200 hover:border-brand/50 hover:text-slate-900"
-                      )}
-                    >
-                      {sec}s
-                    </button>
-                  );
-                })}
-                <div className="flex items-center gap-1 ml-1">
-                  <input
-                    type="number"
-                    min={2}
-                    max={600}
-                    value={intervalInput}
-                    onChange={(e) => setIntervalInput(e.target.value)}
-                    className="w-16 px-2 py-1.5 text-xs font-bold text-center rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
-                  />
-                  <span className="text-[11px] font-semibold text-slate-500">s</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Fit Mode */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <Maximize2 size={14} className="text-brand" />
-                Adattamento 16:9
-              </label>
-              <div className="inline-flex rounded-xl bg-white p-1 border border-slate-200 gap-1">
-                <button
-                  type="button"
-                  onClick={() => handleSaveGlobalSettings({ fitMode: "contain" })}
-                  disabled={savingSettings}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                    fitMode === "contain"
-                      ? "bg-slate-800 text-white shadow-xs"
-                      : "text-slate-600 hover:bg-slate-100"
-                  )}
-                >
-                  Adatta senza tagliare
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSaveGlobalSettings({ fitMode: "cover" })}
-                  disabled={savingSettings}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                    fitMode === "cover"
-                      ? "bg-slate-800 text-white shadow-xs"
-                      : "text-slate-600 hover:bg-slate-100"
-                  )}
-                >
-                  Riempi tutto
-                </button>
-              </div>
-            </div>
-
-            {/* Clock Toggle */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <Clock size={14} className="text-brand" />
-                Orologio in sovrimpressione
-              </label>
-              <button
-                type="button"
-                disabled={savingSettings}
-                onClick={() => handleSaveGlobalSettings({ showClock: !showClock })}
-                className={cn(
-                  "w-full sm:w-auto px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center justify-between gap-3 transition-all cursor-pointer",
-                  showClock
-                    ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-                    : "bg-white border-slate-200 text-slate-600 hover:bg-slate-100"
-                )}
-              >
-                <span>{showClock ? "Orologio e data ATTIVI" : "Orologio nascosto"}</span>
-                <span
-                  className={cn(
-                    "w-9 h-5 rounded-full relative transition-colors inline-block",
-                    showClock ? "bg-emerald-500" : "bg-slate-300"
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "w-4 h-4 rounded-full bg-white shadow-xs absolute top-0.5 transition-all",
-                      showClock ? "left-[18px]" : "left-0.5"
-                    )}
-                  />
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {/* Scrolling Ticker Bar Config */}
-          <div className="pt-4 border-t border-slate-200/80 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <Megaphone size={14} className="text-brand" />
-                Striscia di avvisi scorrevoli in basso (Ticker)
-              </label>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={savingSettings}
-                  onClick={() => handleSaveGlobalSettings({ tickerEnabled: !tickerEnabled })}
-                  className={cn(
-                    "px-3 py-1 rounded-full text-[11px] font-extrabold border transition-all cursor-pointer inline-flex items-center gap-2",
-                    tickerEnabled
-                      ? "bg-emerald-100 text-emerald-800 border-emerald-300"
-                      : "bg-white text-slate-500 border-slate-200 hover:bg-slate-100"
-                  )}
-                >
-                  <span>{tickerEnabled ? "ATTIVO" : "DISATTIVO"}</span>
-                  <span
-                    className={cn(
-                      "w-7 h-4 rounded-full relative transition-colors inline-block",
-                      tickerEnabled ? "bg-emerald-500" : "bg-slate-300"
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "w-3 h-3 rounded-full bg-white shadow-xs absolute top-0.5 transition-all",
-                        tickerEnabled ? "left-[14px]" : "left-0.5"
-                      )}
-                    />
-                  </span>
-                </button>
-
-                <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200 text-[11px] font-bold">
-                  {[
-                    { label: "Lento", sec: 42 },
-                    { label: "Normale", sec: 28 },
-                    { label: "Veloce", sec: 18 },
-                  ].map((opt) => (
-                    <button
-                      key={opt.sec}
-                      type="button"
-                      disabled={savingSettings}
-                      onClick={() => handleSaveGlobalSettings({ tickerSpeed: opt.sec })}
-                      className={cn(
-                        "px-2 py-1 rounded-md transition-colors cursor-pointer",
-                        tickerSpeed === opt.sec
-                          ? "bg-slate-800 text-white"
-                          : "text-slate-500 hover:text-slate-800"
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={tickerText}
-                onChange={(e) => setTickerText(e.target.value)}
-                placeholder="Es. Prossima sessione visite mediche il 18/12 — prenotazioni in reception  •  Chiusura festiva 25-26 dicembre"
-                className="flex-1 px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
-              />
-              <button
-                type="button"
-                disabled={savingSettings || (!settingsDirty && !(tickerText.trim() && !tickerEnabled))}
-                onClick={() => {
-                  const autoEnable = !tickerEnabled && Boolean(tickerText.trim());
-                  handleSaveGlobalSettings(autoEnable ? { tickerEnabled: true } : undefined);
-                }}
-                className={cn(
-                  "px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-all shrink-0",
-                  settingsDirty || (tickerText.trim() && !tickerEnabled)
-                    ? "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-                    : "bg-slate-200 text-slate-400 cursor-not-allowed"
-                )}
-              >
-                {savingSettings ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                {tickerText.trim() && !tickerEnabled ? "Attiva e Salva" : "Salva impostazioni"}
-              </button>
-            </div>
-          </div>
-        </div>
+        {/* Layout, Notice Bar, L-Frame, Logo PNG & Live 16:9 Preview */}
+        <TvLayoutEditor
+          config={config}
+          savingSettings={savingSettings}
+          onConfigUpdated={setConfig}
+          onSaveSettings={handleSaveLayoutSettings}
+          onToast={showToast}
+        />
 
         {/* Uploaded Slides Grid */}
         <div className="space-y-3">

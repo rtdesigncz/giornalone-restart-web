@@ -3,6 +3,20 @@
 export type TvFitMode = "contain" | "cover";
 export type TvSlideType = "image" | "video" | "youtube";
 export type TvQrPosition = "bottom-right" | "bottom-left" | "top-right" | "top-left";
+export type TvLayoutMode = "fullscreen" | "bar" | "l-frame";
+export type TvBarPosition = "bottom" | "top";
+export type TvSidePosition = "left" | "right";
+export type TvTickerMode = "marquee" | "static";
+export type TvTickerBadgeIcon =
+  | "none"
+  | "megaphone"
+  | "info"
+  | "star"
+  | "bell"
+  | "calendar"
+  | "zap"
+  | "flame"
+  | "sparkles";
 
 export interface TvSlide {
   id: string;
@@ -17,9 +31,9 @@ export interface TvSlide {
 
   // Palinsesto
   enabled?: boolean; // default true
-  durationSeconds?: number | null; // custom duration (null = default interval / full video)
-  startDate?: string | null; // YYYY-MM-DD (inclusive)
-  endDate?: string | null; // YYYY-MM-DD (inclusive)
+  durationSeconds?: number | null;
+  startDate?: string | null; // YYYY-MM-DD
+  endDate?: string | null; // YYYY-MM-DD
   startTime?: string | null; // HH:MM
   endTime?: string | null; // HH:MM
 
@@ -32,7 +46,39 @@ export interface TvSlide {
 export interface TvTickerConfig {
   enabled: boolean;
   text: string;
-  speedSeconds: number; // lower = faster (e.g. 18 fast, 28 normal, 42 slow)
+  subtitle: string;
+  mode: TvTickerMode; // "marquee" (scorrevole) | "static" (titolo + sottotitolo fissi)
+  speedSeconds: number;
+  position: TvBarPosition; // "bottom" | "top"
+  bgColor: string;
+  textColor: string;
+  badgeBgColor: string;
+  badgeTextColor: string;
+  badgeText: string;
+  badgeIcon: TvTickerBadgeIcon;
+  showBadge: boolean;
+}
+
+export interface TvFrameConfig {
+  mode: TvLayoutMode; // "fullscreen" | "bar" | "l-frame"
+  sidePosition: TvSidePosition; // "left" | "right"
+  barPosition: TvBarPosition; // "bottom" | "top"
+  sizePercent: number; // 18..28 (default 22 => 78%x78% exact 16:9 media area!)
+  bgColor: string;
+  textColor: string;
+  accentColor: string;
+
+  // Uploadable images (support transparent PNGs!)
+  logoUrl?: string | null;
+  logoPath?: string | null;
+  sideImageUrl?: string | null;
+  sideImagePath?: string | null;
+
+  // Optional side column content
+  sideTitle: string;
+  sideSubtitle: string;
+  sideQrUrl: string;
+  sideQrLabel: string;
 }
 
 export interface TvDeviceHeartbeat {
@@ -52,6 +98,7 @@ export interface TvDisplayConfig {
   fitMode: TvFitMode;
   showClock: boolean;
   ticker: TvTickerConfig;
+  frame: TvFrameConfig;
   updatedAt: string;
   slides: TvSlide[];
 }
@@ -59,7 +106,35 @@ export interface TvDisplayConfig {
 export const DEFAULT_TV_TICKER: TvTickerConfig = {
   enabled: false,
   text: "",
+  subtitle: "",
+  mode: "marquee",
   speedSeconds: 28,
+  position: "bottom",
+  bgColor: "#0f172a",
+  textColor: "#ffffff",
+  badgeBgColor: "#0891b2",
+  badgeTextColor: "#ffffff",
+  badgeText: "AVVISI",
+  badgeIcon: "megaphone",
+  showBadge: true,
+};
+
+export const DEFAULT_TV_FRAME: TvFrameConfig = {
+  mode: "fullscreen",
+  sidePosition: "left",
+  barPosition: "bottom",
+  sizePercent: 22,
+  bgColor: "#0f172a",
+  textColor: "#ffffff",
+  accentColor: "#21b5ba",
+  logoUrl: null,
+  logoPath: null,
+  sideImageUrl: null,
+  sideImagePath: null,
+  sideTitle: "",
+  sideSubtitle: "",
+  sideQrUrl: "",
+  sideQrLabel: "",
 };
 
 export const DEFAULT_TV_CONFIG: TvDisplayConfig = {
@@ -67,11 +142,89 @@ export const DEFAULT_TV_CONFIG: TvDisplayConfig = {
   fitMode: "contain",
   showClock: false,
   ticker: DEFAULT_TV_TICKER,
+  frame: DEFAULT_TV_FRAME,
   updatedAt: "",
   slides: [],
 };
 
 export const TV_INTERVAL_PRESETS = [5, 10, 15, 30, 60] as const;
+
+export const TV_BADGE_ICONS: ReadonlyArray<{ value: TvTickerBadgeIcon; label: string }> = [
+  { value: "none", label: "Nessuna icona" },
+  { value: "megaphone", label: "Megafono" },
+  { value: "info", label: "Info" },
+  { value: "star", label: "Stella" },
+  { value: "bell", label: "Campanella" },
+  { value: "calendar", label: "Calendario" },
+  { value: "zap", label: "Fulmine" },
+  { value: "flame", label: "Fiamma" },
+  { value: "sparkles", label: "Scintille" },
+];
+
+export const TV_COLOR_PRESETS: ReadonlyArray<{
+  name: string;
+  frameBg: string;
+  frameText: string;
+  barBg: string;
+  barText: string;
+  badgeBg: string;
+  badgeText: string;
+}> = [
+  {
+    name: "Restart Dark",
+    frameBg: "#0f172a",
+    frameText: "#ffffff",
+    barBg: "#0f172a",
+    barText: "#ffffff",
+    badgeBg: "#21b5ba",
+    badgeText: "#ffffff",
+  },
+  {
+    name: "Restart Cyan",
+    frameBg: "#21b5ba",
+    frameText: "#ffffff",
+    barBg: "#0e7490",
+    barText: "#ffffff",
+    badgeBg: "#0f172a",
+    badgeText: "#ffffff",
+  },
+  {
+    name: "Giallo Sport",
+    frameBg: "#d9e800",
+    frameText: "#111827",
+    barBg: "#d9e800",
+    barText: "#111827",
+    badgeBg: "#111827",
+    badgeText: "#d9e800",
+  },
+  {
+    name: "Bianco Clean",
+    frameBg: "#ffffff",
+    frameText: "#0f172a",
+    barBg: "#f8fafc",
+    barText: "#0f172a",
+    badgeBg: "#21b5ba",
+    badgeText: "#ffffff",
+  },
+  {
+    name: "Nero & Oro",
+    frameBg: "#111111",
+    frameText: "#f8fafc",
+    barBg: "#18181b",
+    barText: "#fde047",
+    badgeBg: "#eab308",
+    badgeText: "#111111",
+  },
+  {
+    name: "Rosso Promo",
+    frameBg: "#b91c1c",
+    frameText: "#ffffff",
+    barBg: "#991b1b",
+    barText: "#ffffff",
+    badgeBg: "#ffffff",
+    badgeText: "#991b1b",
+  },
+];
 
 export const TV_QR_POSITIONS: ReadonlyArray<{ value: TvQrPosition; label: string }> = [
   { value: "bottom-right", label: "In basso a destra" },
@@ -94,7 +247,6 @@ export function extractYouTubeId(input: string): string | null {
   const raw = (input || "").trim();
   if (!raw) return null;
 
-  // Bare 11-character YouTube ID
   if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) {
     return raw;
   }
@@ -138,7 +290,6 @@ export function getYouTubeThumbnail(youtubeId: string): string {
   return `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`;
 }
 
-/** Returns current date (YYYY-MM-DD) and time (HH:MM) in Italy timezone */
 export function getItalyDateTimeParts(now: Date = new Date()): {
   dateStr: string;
   timeStr: string;

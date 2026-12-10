@@ -9,7 +9,7 @@ import { BUCKET_NAME, getAdminClient } from "@/lib/tvDisplayServer";
 // so the TV never has to negotiate a separate HTTPS connection to Supabase Storage.
 export async function GET(req: NextRequest) {
   const path = String(req.nextUrl.searchParams.get("p") || "").trim();
-  if (!path || !path.startsWith("slides/") || path.includes("..")) {
+  if (!path || (!path.startsWith("slides/") && !path.startsWith("assets/")) || path.includes("..")) {
     return new NextResponse("Not found", { status: 404 });
   }
 
