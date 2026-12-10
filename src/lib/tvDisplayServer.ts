@@ -30,7 +30,7 @@ export const CONFIGS_DIR = "configs";
 export const ASSETS_DIR = "assets";
 export const HEARTBEATS_DIR = "heartbeats";
 export const LEGACY_CONFIG_PATH = "config.json";
-export const ALLOWED_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp"]);
+export const ALLOWED_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif", "svg", "avif"]);
 export const ALLOWED_VIDEO_EXTS = new Set(["mp4", "webm"]);
 export const ALLOWED_EXTS = new Set([...ALLOWED_IMAGE_EXTS, ...ALLOWED_VIDEO_EXTS]);
 

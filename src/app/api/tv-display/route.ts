@@ -104,7 +104,7 @@ export async function POST(req: NextRequest) {
             : "logo";
       const filename = String(body?.filename || `${assetType}.png`);
       const { safeBase, ext } = sanitizeFilename(filename);
-      const safeExt = ["png", "jpg", "jpeg", "webp"].includes(ext) ? ext : "png";
+      const safeExt = ["png", "jpg", "jpeg", "webp", "gif", "svg", "avif"].includes(ext) ? ext : "png";
       const path = `${ASSETS_DIR}/${assetType}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}_${safeBase}.${safeExt}`;
 
       const { data: signed, error: signErr } = await supabase.storage

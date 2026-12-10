@@ -57,6 +57,31 @@ interface Props {
   onToast: (type: "success" | "error", text: string) => void;
 }
 
+function resolveImageMime(file: File): string | null {
+  const t = (file.type || "").toLowerCase().trim();
+  if (t === "image/jpg") return "image/jpeg";
+  if (
+    [
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "image/svg+xml",
+      "image/avif",
+    ].includes(t)
+  ) {
+    return t;
+  }
+  const ext = (file.name.split(".").pop() || "").toLowerCase();
+  if (ext === "png") return "image/png";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "webp") return "image/webp";
+  if (ext === "gif") return "image/gif";
+  if (ext === "svg") return "image/svg+xml";
+  if (ext === "avif") return "image/avif";
+  return null;
+}
+
 function makeNewSlot(type: TvColumnSlotType): TvColumnSlot {
   return {
     id: `slot_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -102,6 +127,7 @@ export default function TvLayoutEditor({
   const [ticker, setTicker] = useState<TvTickerConfig>(config.ticker);
   const [frame, setFrame] = useState<TvFrameConfig>(config.frame);
   const [uploadingSlotId, setUploadingSlotId] = useState<string | null>(null);
+  const [slotUploadError, setSlotUploadError] = useState<Record<string, string>>({});
 
   // Sync local state when server config updates
   const lastUpdatedRef = useRef<string>(config.updatedAt);
@@ -273,14 +299,15 @@ export default function TvLayoutEditor({
   };
 
   const handleUploadSlotImage = async (slotId: string, file: File) => {
-    const isImage =
-      ["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
-      /\.(png|jpe?g|webp)$/i.test(file.name);
-    if (!isImage) {
-      onToast("error", "Usa un'immagine PNG, JPG o WebP.");
+    const contentType = resolveImageMime(file);
+    if (!contentType) {
+      const msg = "Formato non supportato: usa PNG, JPG, WebP, GIF o SVG.";
+      setSlotUploadError((prev) => ({ ...prev, [slotId]: msg }));
+      onToast("error", msg);
       return;
     }
 
+    setSlotUploadError((prev) => ({ ...prev, [slotId]: "" }));
     setUploadingSlotId(slotId);
     try {
       const signRes = await fetch("/api/tv-display", {
@@ -297,19 +324,47 @@ export default function TvLayoutEditor({
 
       const putRes = await fetch(signJson.signedUrl, {
         method: "PUT",
-        headers: { "Content-Type": file.type || "image/png", "x-upsert": "true" },
+        headers: { "Content-Type": contentType, "x-upsert": "true" },
         body: file,
       });
-      if (!putRes.ok) throw new Error("Upload immagine slot fallito");
+      if (!putRes.ok) {
+        const errTxt = await putRes.text().catch(() => "");
+        throw new Error(`Upload immagine fallito (${putRes.status})${errTxt ? `: ${errTxt}` : ""}`);
+      }
 
-      updateSlot(slotId, {
-        type: "image",
-        imageUrl: signJson.publicUrl,
-        imagePath: signJson.path,
+      const nextFrame: TvFrameConfig = {
+        ...frame,
+        slots: (frame.slots || []).map((sl) =>
+          sl.id === slotId
+            ? {
+                ...sl,
+                type: "image",
+                imageUrl: signJson.publicUrl,
+                imagePath: signJson.path,
+              }
+            : sl
+        ),
+      };
+
+      setFrame(nextFrame);
+
+      // Persist immediately so the uploaded slot image is live right away
+      await onSaveSettings({
+        intervalSeconds: Math.max(2, Math.min(600, Math.round(Number(intervalInput) || 10))),
+        fitMode,
+        showClock,
+        clockPosition,
+        brandLogo,
+        ticker: {
+          ...ticker,
+          enabled: nextFrame.mode === "bar" || nextFrame.mode === "l-frame",
+        },
+        frame: nextFrame,
       });
-      onToast("success", 'Immagine caricata nello slot! Clicca "Salva modifiche TV" per pubblicare.');
     } catch (e: any) {
-      onToast("error", e?.message || "Errore upload immagine slot");
+      const msg = e?.message || "Errore upload immagine slot";
+      setSlotUploadError((prev) => ({ ...prev, [slotId]: msg }));
+      onToast("error", msg);
     } finally {
       setUploadingSlotId(null);
       const inp = slotFileInputsRef.current[slotId];
@@ -1282,67 +1337,82 @@ export default function TvLayoutEditor({
                         )}
 
                         {slot.type === "image" && (
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div className="flex items-center gap-2.5">
-                              <div
-                                className="w-16 h-12 rounded-lg border border-slate-200 flex items-center justify-center p-1 overflow-hidden shrink-0"
-                                style={{ backgroundColor: slot.bgColor || frame.bgColor }}
-                              >
-                                {slot.imageUrl ? (
-                                  <img
-                                    src={slot.imageUrl}
-                                    alt="Anteprima slot"
-                                    className="max-w-full max-h-full object-contain"
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex items-center gap-2.5">
+                                <div
+                                  className="w-16 h-12 rounded-lg border border-slate-200 flex items-center justify-center p-1 overflow-hidden shrink-0"
+                                  style={{ backgroundColor: slot.bgColor || frame.bgColor }}
+                                >
+                                  {slot.imageUrl ? (
+                                    <img
+                                      src={slot.imageUrl}
+                                      alt="Anteprima slot"
+                                      className="max-w-full max-h-full object-contain"
+                                    />
+                                  ) : (
+                                    <ImageIcon size={16} className="opacity-40" />
+                                  )}
+                                </div>
+
+                                <label
+                                  className={cn(
+                                    "px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer select-none",
+                                    uploadingSlotId === slot.id && "opacity-60 pointer-events-none"
+                                  )}
+                                >
+                                  <input
+                                    ref={(el) => {
+                                      slotFileInputsRef.current[slot.id] = el;
+                                    }}
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    disabled={uploadingSlotId === slot.id}
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      if (f) handleUploadSlotImage(slot.id, f);
+                                    }}
                                   />
-                                ) : (
-                                  <ImageIcon size={16} className="opacity-40" />
-                                )}
+                                  {uploadingSlotId === slot.id ? (
+                                    <Loader2 size={12} className="animate-spin" />
+                                  ) : (
+                                    <Upload size={12} />
+                                  )}
+                                  <span>
+                                    {uploadingSlotId === slot.id
+                                      ? "Caricamento..."
+                                      : slot.imageUrl
+                                        ? "Cambia immagine"
+                                        : "Carica PNG/JPG"}
+                                  </span>
+                                </label>
                               </div>
 
-                              <input
-                                ref={(el) => {
-                                  slotFileInputsRef.current[slot.id] = el;
-                                }}
-                                type="file"
-                                accept="image/png,image/jpeg,image/webp"
-                                className="hidden"
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  if (f) handleUploadSlotImage(slot.id, f);
-                                }}
-                              />
-                              <button
-                                type="button"
-                                disabled={uploadingSlotId === slot.id}
-                                onClick={() => slotFileInputsRef.current[slot.id]?.click()}
-                                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                {uploadingSlotId === slot.id ? (
-                                  <Loader2 size={12} className="animate-spin" />
-                                ) : (
-                                  <Upload size={12} />
-                                )}
-                                {slot.imageUrl ? "Cambia immagine" : "Carica PNG/JPG"}
-                              </button>
+                              <div className="flex items-center gap-2 text-[11px]">
+                                <span className="text-slate-500 font-semibold">Margine:</span>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={32}
+                                  step={2}
+                                  value={slot.imagePaddingPx ?? 6}
+                                  onChange={(e) =>
+                                    updateSlot(slot.id, { imagePaddingPx: Number(e.target.value) })
+                                  }
+                                  className="w-20 accent-[#21b5ba] cursor-pointer"
+                                />
+                                <span className="font-mono text-slate-600 w-7">
+                                  {slot.imagePaddingPx ?? 6}px
+                                </span>
+                              </div>
                             </div>
 
-                            <div className="flex items-center gap-2 text-[11px]">
-                              <span className="text-slate-500 font-semibold">Margine:</span>
-                              <input
-                                type="range"
-                                min={0}
-                                max={32}
-                                step={2}
-                                value={slot.imagePaddingPx ?? 6}
-                                onChange={(e) =>
-                                  updateSlot(slot.id, { imagePaddingPx: Number(e.target.value) })
-                                }
-                                className="w-20 accent-[#21b5ba] cursor-pointer"
-                              />
-                              <span className="font-mono text-slate-600 w-7">
-                                {slot.imagePaddingPx ?? 6}px
-                              </span>
-                            </div>
+                            {slotUploadError[slot.id] && (
+                              <p className="text-[11px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                                {slotUploadError[slot.id]}
+                              </p>
+                            )}
                           </div>
                         )}
 
@@ -1480,11 +1550,28 @@ export default function TvLayoutEditor({
               </div>
             </div>
 
-            <p className="text-[11px] text-slate-500 text-center">
-              {isLayoutDirty || isLogoDirty
-                ? 'Hai modifiche non salvate: clicca "Salva modifiche TV" per inviarle subito alle Smart TV.'
-                : "Le Smart TV si aggiornano automaticamente entro 20 secondi dal salvataggio."}
-            </p>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <p className="text-[11px] text-slate-500">
+                {isLayoutDirty || isLogoDirty
+                  ? "Modifiche non ancora salvate"
+                  : "TV sincronizzate automaticamente ogni 20s"}
+              </p>
+              {(isLayoutDirty || isLogoDirty) && (
+                <button
+                  type="button"
+                  disabled={savingSettings}
+                  onClick={handleSaveAll}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0"
+                >
+                  {savingSettings ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <Save size={13} />
+                  )}
+                  Salva modifiche TV
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
