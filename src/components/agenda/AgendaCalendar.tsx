@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 import { Loader2, Plus } from "lucide-react";
 import EntryDrawer from "./EntryDrawer";
 import { deleteEntryWithRinnoviSync } from "@/lib/agendaDeleteUtils";
+import { useProfile } from "@/contexts/ProfileContext";
+import { PROFILE_ACCENT_STYLES } from "@/lib/workspaceTypes";
 import { useSearchParams } from "next/navigation";
 import { getLocalDateISO } from "@/lib/dateUtils";
 
@@ -85,6 +87,10 @@ export default function AgendaCalendar({
         setSelectedEntry(entry);
         setDrawerOpen(true);
     };
+
+    const { activeProfile, isMine } = useProfile();
+    const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
+    const mineLabel = activeProfile?.role === "desk" ? "DESK" : "TUO";
 
     const filteredEntries = entries.filter(e => {
         if (!selectedConsulente || selectedConsulente === "ALL") return true;
@@ -194,16 +200,29 @@ export default function AgendaCalendar({
                                             else if (entry.presentato) colorClass = "bg-emerald-50 border-emerald-200 text-emerald-700 hover:border-emerald-400";
                                             else if (entry.contattato) colorClass = "bg-blue-50 border-blue-200 text-blue-700 hover:border-blue-400";
 
+                                            const entryIsMine = isMine({
+                                                consulenteId: entry.consulente_id || entry.consulente?.id,
+                                                consulenteName: entry.consulente?.name,
+                                                section,
+                                            });
                                             return (
                                                 <div
                                                     key={entry.id}
                                                     onClick={(e) => handleEntryClick(e, entry)}
                                                     className={cn(
                                                         "p-2 rounded-lg border text-xs font-medium cursor-pointer transition-all shadow-sm",
-                                                        colorClass
+                                                        colorClass,
+                                                        entryIsMine && profileAccent && `border-l-4 ${profileAccent.borderLeft} ring-1 ${profileAccent.ring}`
                                                     )}
                                                 >
-                                                    <div className="font-bold mb-0.5">{entry.entry_time?.slice(0, 5)}</div>
+                                                    <div className="flex items-center justify-between gap-1 mb-0.5">
+                                                        <span className="font-bold">{entry.entry_time?.slice(0, 5)}</span>
+                                                        {entryIsMine && profileAccent && (
+                                                            <span className={cn("text-[8px] font-black uppercase px-1 py-0.2 rounded", profileAccent.badgeBg, profileAccent.badgeText)}>
+                                                                {mineLabel}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                     <div className="truncate">{entry.nome} {entry.cognome}</div>
                                                 </div>
                                             );

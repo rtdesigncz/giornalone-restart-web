@@ -16,9 +16,11 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical, Plus, Trash2, Send, Loader2, Pencil, Check, X, Sliders, Sparkles, Users, Tag, Tv } from "lucide-react";
+import { GripVertical, Plus, Trash2, Send, Loader2, Pencil, Check, X, Sliders, Sparkles, Users, Tag, Tv, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import TvDisplaySettings from "./TvDisplaySettings";
+import ManagerSecuritySettings from "./ManagerSecuritySettings";
+import { useProfile } from "@/contexts/ProfileContext";
 
 type Consulente = {
   id: string;
@@ -82,7 +84,8 @@ function SortableRow({
 // --------------------------------------------
 
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<"consulenti" | "tipi" | "tv">("consulenti");
+  const { isManager } = useProfile();
+  const [activeTab, setActiveTab] = useState<"consulenti" | "tipi" | "tv" | "security">("consulenti");
   const [consulenti, setConsulenti] = useState<Consulente[]>([]);
   const [tipi, setTipi] = useState<Tipo[]>([]);
   const [loading, setLoading] = useState(false);
@@ -376,6 +379,21 @@ export default function SettingsPage() {
                 <Tv size={14} />
                 <span>Schermo Smart TV</span>
               </button>
+              {isManager && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("security")}
+                  className={cn(
+                    "px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer",
+                    activeTab === "security"
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "text-indigo-700 hover:text-indigo-900"
+                  )}
+                >
+                  <ShieldCheck size={14} />
+                  <span>Club Manager</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -638,6 +656,9 @@ export default function SettingsPage() {
 
       {/* SCHERMO SMART TV (16:9) */}
       {activeTab === "tv" && <TvDisplaySettings />}
+
+      {/* SICUREZZA CLUB MANAGER */}
+      {activeTab === "security" && <ManagerSecuritySettings />}
     </div>
   </div>
   );

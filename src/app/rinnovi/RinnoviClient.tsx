@@ -33,6 +33,8 @@ import EntryDrawer from "@/components/agenda/EntryDrawer";
 import ClientDetailDrawer from "@/app/clienti/ClientDetailDrawer";
 import RinnoviReportModal from "./RinnoviReportModal";
 import CustomSelect from "@/components/ui/CustomSelect";
+import { useProfile } from "@/contexts/ProfileContext";
+import { PROFILE_ACCENT_STYLES } from "@/lib/workspaceTypes";
 
 export const ESITI = ["RINNOVO", "INTEGRAZIONE", "IN ATTESA", "NEGATIVO"] as const;
 
@@ -202,6 +204,9 @@ const ActionModal = ({
 };
 
 export default function RinnoviClient() {
+  const { activeProfile, isMine } = useProfile();
+  const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
+  const mineLabel = activeProfile?.role === "desk" ? "DESK" : "TUO";
   const [mese, setMese] = useState<string>(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -1108,12 +1113,19 @@ export default function RinnoviClient() {
                       row.data_risposta < todayStr
                     );
 
+                    const rowIsMine = Boolean(
+                      agenda?.consulente_name &&
+                      isMine({ consulenteName: agenda.consulente_name })
+                    );
+
                     return (
                       <tr
                         key={row.id}
                         className={cn(
                           "hover:bg-slate-50/70 transition-colors border-b border-slate-100 last:border-b-0",
-                          row.esito === "RINNOVO"
+                          rowIsMine && profileAccent
+                            ? profileAccent.softBg
+                            : row.esito === "RINNOVO"
                             ? "bg-emerald-50/20"
                             : row.esito === "NEGATIVO"
                             ? "bg-rose-50/20"
@@ -1123,7 +1135,7 @@ export default function RinnoviClient() {
                         )}
                       >
                         {/* 1. Cliente */}
-                        <td className="py-4 pl-4 pr-3 align-top max-w-[260px]">
+                        <td className={cn("py-4 pl-4 pr-3 align-top max-w-[260px]", rowIsMine && profileAccent && `border-l-4 ${profileAccent.borderLeft}`)}>
                           <div className="flex flex-col">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span
@@ -1132,6 +1144,11 @@ export default function RinnoviClient() {
                               >
                                 {client ? `${client.cognome} ${client.nome}` : "—"}
                               </span>
+                              {rowIsMine && profileAccent && (
+                                <span className={cn("inline-flex items-center text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full border", profileAccent.badgeBg, profileAccent.badgeText, profileAccent.pillBorder)}>
+                                  {mineLabel}
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setDetailClientId(row.client_id)}

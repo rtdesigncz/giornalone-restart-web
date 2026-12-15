@@ -12,6 +12,8 @@ import { supabase } from "@/lib/supabaseClient";
 import { getSectionLabel } from "@/lib/sections";
 import EntryDrawer from "./EntryDrawer";
 import { deleteEntryWithRinnoviSync } from "@/lib/agendaDeleteUtils";
+import { useProfile } from "@/contexts/ProfileContext";
+import { PROFILE_ACCENT_STYLES } from "@/lib/workspaceTypes";
 
 export default function AgendaTable({
     section,
@@ -27,6 +29,9 @@ export default function AgendaTable({
     const router = useRouter();
     const sp = useSearchParams();
     const dateParam = sp?.get("date") ?? getLocalDateISO();
+    const { activeProfile, isMine } = useProfile();
+    const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
+    const mineLabel = activeProfile?.role === "desk" ? "DESK" : "TUO";
 
     const [rows, setRows] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
@@ -351,11 +356,21 @@ export default function AgendaTable({
                             </td></tr>
                         ) : (
                             filteredRows.map((row, i) => {
+                                const rowIsMine = isMine({
+                                    consulenteId: row.consulente_id || row.consulente?.id,
+                                    consulenteName: row.consulente?.name,
+                                    section,
+                                });
                                 return (
-                                    <tr key={row.id} id={`row-${row.id}`} onClick={() => handleRowClick(row)} className={cn("cursor-pointer transition-all duration-700 group animate-in-up", flashId === String(row.id) ? "bg-amber-100 ring-inset ring-2 ring-amber-400" : "hover:bg-sky-50/50")}
+                                    <tr key={row.id} id={`row-${row.id}`} onClick={() => handleRowClick(row)} className={cn("cursor-pointer transition-all duration-700 group animate-in-up", flashId === String(row.id) ? "bg-amber-100 ring-inset ring-2 ring-amber-400" : rowIsMine && profileAccent ? `${profileAccent.softBg} hover:bg-sky-50/80` : "hover:bg-sky-50/50")}
                                         style={{ animationDelay: `${i * 30}ms` }}
                                     >
-                                        <td className="py-4 px-6 font-mono text-sm text-slate-600 group-hover:text-brand font-medium border-l-4 border-transparent group-hover:border-brand transition-all">
+                                        <td className={cn(
+                                            "py-4 px-6 font-mono text-sm text-slate-600 group-hover:text-brand font-medium border-l-4 transition-all",
+                                            rowIsMine && profileAccent
+                                                ? profileAccent.borderLeft
+                                                : "border-transparent group-hover:border-brand"
+                                        )}>
                                             {toHHMM(row.entry_time)}
                                         </td>
                                         <td className="py-4 px-6">
@@ -363,6 +378,16 @@ export default function AgendaTable({
                                                 <div className="font-bold text-slate-800 text-sm group-hover/timeline:text-brand transition-colors cursor-pointer" onClick={(e) => { e.stopPropagation(); setTimelinePhone(row.telefono); setTimelineName(`${row.cognome || ""} ${row.nome || ""}`); setTimelineOpen(true); }}>
                                                     {row.nome} {row.cognome}
                                                 </div>
+                                                {rowIsMine && profileAccent && (
+                                                    <span className={cn("inline-flex items-center text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full border", profileAccent.badgeBg, profileAccent.badgeText, profileAccent.pillBorder)}>
+                                                        {mineLabel}
+                                                    </span>
+                                                )}
+                                                {String(row.fonte || "").trim().toUpperCase() === "PASS" && (
+                                                    <span className="inline-flex items-center text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
+                                                        PASS
+                                                    </span>
+                                                )}
                                                 {row.client && (
                                                     <span
                                                         title={`Cliente Wellness: ${row.client.pacchetto_originale || ""} - Scadenza: ${row.client.data_scadenza ? new Date(row.client.data_scadenza).toLocaleDateString("it-IT") : ""}`}

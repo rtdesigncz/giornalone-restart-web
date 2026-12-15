@@ -49,6 +49,10 @@ export default function EntryCard({
   onOutcomeClick, // Unified handler
   onToggleContattato, // Keep for Telefonici specific logic if needed, or unify?
   onDuplicate,
+  isMine = false,
+  mineBadgeLabel = "TUO",
+  mineBorderClass = "border-l-[#21b5ba]",
+  mineBadgeClass = "bg-[#21b5ba]/15 text-[#147d81] border-[#21b5ba]/40",
 }: {
   row: Entry;
   onEdit: (row: Entry) => void;
@@ -58,6 +62,10 @@ export default function EntryCard({
   onOutcomeClick?: (type: string, row: Entry) => void;
   onToggleContattato?: (row: Entry) => void;
   onDuplicate: (row: Entry) => void;
+  isMine?: boolean;
+  mineBadgeLabel?: string;
+  mineBorderClass?: string;
+  mineBadgeClass?: string;
 }) {
   const cons = row?.consulente?.name ?? row?.consulente?.nome ?? "";
   const tipo = row?.tipo_abbonamento?.name ?? row?.tipo_abbonamento?.nome ?? "";
@@ -81,12 +89,17 @@ export default function EntryCard({
                 : "bg-white border-slate-200";
 
   return (
-    <div className={`card card-hover p-4 transition-all duration-300 ${badge}`}>
+    <div className={`card card-hover p-4 transition-all duration-300 ${badge} ${isMine ? `border-l-4 ${mineBorderClass}` : ""}`}>
       {/* Header: Name & Details */}
       <div className="mb-4">
         <div className="flex items-start justify-between gap-2 mb-1">
           <div className="text-[16px] font-bold text-slate-900 leading-tight">
             {row.nome ?? ""} {row.cognome ?? ""}
+            {isMine && (
+              <span className={`inline-flex items-center text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full border ml-1.5 align-middle ${mineBadgeClass}`}>
+                {mineBadgeLabel}
+              </span>
+            )}
             {row.client && (
               <span
                 className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ml-1.5 align-middle select-none ${

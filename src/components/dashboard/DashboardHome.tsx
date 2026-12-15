@@ -27,10 +27,15 @@ import AbsentTask from "./AbsentTask";
 import AbsentListPopup from "./AbsentListPopup";
 import ConfirmationListPopup from "./ConfirmationListPopup";
 import StaffAnnouncementBanner from "./StaffAnnouncementBanner";
+import { useProfile } from "@/contexts/ProfileContext";
+import { PROFILE_ACCENT_STYLES } from "@/lib/workspaceTypes";
 
 // Helper
 export default function DashboardHome() {
     const router = useRouter();
+    const { activeProfile, isMine } = useProfile();
+    const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
+    const mineLabel = activeProfile?.role === "desk" ? "DESK" : "TUO";
     const [stats, setStats] = useState({
         tour: 0,
         appuntamenti: 0,
@@ -635,6 +640,11 @@ export default function DashboardHome() {
                                         const waLink = tel ? `https://wa.me/${tel}` : null;
                                         const isExpired = currentTime && entry.entry_time < currentTime;
                                         const isPresentato = entry.presentato;
+                                        const entryIsMine = isMine({
+                                            consulenteId: entry.consulente_id,
+                                            consulenteName: entry.consulente_name,
+                                            section: entry.section,
+                                        });
 
                                         return (
                                             <div
@@ -646,7 +656,10 @@ export default function DashboardHome() {
                                                         ? "bg-emerald-50/50 border-emerald-200"
                                                         : isExpired
                                                             ? "bg-amber-50/50 border-amber-200 hover:bg-amber-50" // Yellow for expired
-                                                            : "bg-white border-slate-100 hover:border-slate-300 hover:shadow-sm"
+                                                            : entryIsMine && profileAccent
+                                                                ? `${profileAccent.softBg} border-slate-200 hover:border-slate-300`
+                                                                : "bg-white border-slate-100 hover:border-slate-300 hover:shadow-sm",
+                                                    entryIsMine && profileAccent && `border-l-4 ${profileAccent.borderLeft}`
                                                 )}
                                                 style={{ animationDelay: `${i * 50}ms` }}
                                             >
@@ -671,7 +684,7 @@ export default function DashboardHome() {
                                                 </div>
 
                                                 <div className="flex-1 min-w-0">
-                                                    <div className="flex items-center gap-2 mb-1">
+                                                    <div className="flex items-center gap-2 mb-1 flex-wrap">
                                                         <h4 className="font-bold text-slate-900 text-lg leading-tight">
                                                             {entry.nome} {entry.cognome}
                                                             {entry.whatsapp_sent && (
@@ -681,6 +694,11 @@ export default function DashboardHome() {
                                                                 </div>
                                                             )}
                                                         </h4>
+                                                        {entryIsMine && profileAccent && (
+                                                            <span className={cn("inline-flex items-center text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border", profileAccent.badgeBg, profileAccent.badgeText, profileAccent.pillBorder)}>
+                                                                {mineLabel}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                     <div className="flex flex-col gap-1.5">
                                                         <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-bold uppercase tracking-wide border border-slate-200 w-fit">

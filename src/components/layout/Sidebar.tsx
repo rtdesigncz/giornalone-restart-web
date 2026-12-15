@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { LayoutDashboard, Users, UserPlus, Settings, BarChart3, X, LogOut, CalendarCheck, Ticket, Stethoscope, ChevronRight, PanelLeftClose, PanelLeftOpen, Search, Sparkles, Contact2, RefreshCw, MessageSquare } from "lucide-react";
+import { LayoutDashboard, Users, UserPlus, Settings, BarChart3, X, ArrowLeftRight, CalendarCheck, Ticket, Stethoscope, ChevronRight, PanelLeftClose, PanelLeftOpen, Search, Sparkles, Contact2, RefreshCw, MessageSquare, KanbanSquare, ShieldCheck } from "lucide-react";
 import { useState, useEffect } from "react";
+import { useProfile } from "@/contexts/ProfileContext";
+import { PROFILE_ACCENT_STYLES } from "@/lib/workspaceTypes";
 
 type NavItem = 
   | { type?: "link"; label: string; href: string; icon: any }
@@ -13,6 +15,7 @@ type NavItem =
 const NAV_ITEMS: NavItem[] = [
     { label: "Dashboard", href: "/", icon: LayoutDashboard },
     { label: "Agenda", href: "/agenda", icon: CalendarCheck },
+    { label: "Task & Note", href: "/tasks", icon: KanbanSquare },
     { type: "divider", id: "div-1" },
     { label: "Clienti", href: "/clienti", icon: Contact2 },
     { label: "Rinnovi", href: "/rinnovi", icon: RefreshCw },
@@ -31,6 +34,8 @@ const NAV_ITEMS: NavItem[] = [
 export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose: () => void; }) {
     const pathname = usePathname();
     const [collapsed, setCollapsed] = useState(false);
+    const { activeProfile, openPicker } = useProfile();
+    const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
 
     useEffect(() => {
         const saved = localStorage.getItem("sidebar-collapsed");
@@ -112,18 +117,43 @@ export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose:
                     <button onClick={toggleCollapse} className="hidden md:flex w-full items-center justify-center p-2 text-slate-400 hover:text-[#21b5ba] hover:bg-slate-100 rounded-lg transition-all" title={collapsed ? "Espandi" : "Riduci"}>
                         {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
                     </button>
-                    <div className={cn("flex items-center rounded-xl hover:bg-slate-100 transition-all group", collapsed ? "justify-center p-2" : "gap-3 p-2.5")}>
-                        <div className="h-8 w-8 rounded-lg bg-slate-800 text-white flex items-center justify-center font-bold text-[12px] flex-shrink-0">R</div>
+                    <button
+                        type="button"
+                        onClick={openPicker}
+                        className={cn(
+                            "w-full flex items-center rounded-xl border border-slate-200/80 bg-white hover:bg-slate-50 hover:border-cyan-300 shadow-2xs transition-all group cursor-pointer text-left",
+                            collapsed ? "justify-center p-2" : "gap-3 p-2.5"
+                        )}
+                        title={activeProfile ? `${activeProfile.name} (${activeProfile.subtitle}) — Clicca per cambiare profilo` : "Seleziona profilo"}
+                    >
+                        <div className={cn(
+                            "h-8 w-8 rounded-lg flex items-center justify-center font-black text-[12px] flex-shrink-0 shadow-xs",
+                            profileAccent ? profileAccent.avatarBg : "bg-slate-800 text-white"
+                        )}>
+                            {activeProfile?.initials || "?"}
+                        </div>
                         {!collapsed && (
                             <>
                                 <div className="flex-1 min-w-0">
-                                    <div className="text-[13px] font-bold text-slate-900 truncate">Roberto</div>
-                                    <div className="text-[11px] font-medium text-slate-400">Admin</div>
+                                    <div className="text-[13px] font-extrabold text-slate-900 truncate flex items-center gap-1">
+                                        {activeProfile?.name || "Scegli profilo"}
+                                        {activeProfile?.role === "manager" && (
+                                            <ShieldCheck size={13} className="text-indigo-600 shrink-0" />
+                                        )}
+                                    </div>
+                                    <div className="text-[11px] font-medium text-slate-400 truncate">
+                                        {activeProfile?.subtitle || "Clicca per selezionare"}
+                                    </div>
                                 </div>
-                                <button className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg transition-all" title="Logout"><LogOut size={16} /></button>
+                                <span
+                                    className="text-slate-400 group-hover:text-[#21b5ba] p-1.5 rounded-lg transition-all"
+                                    title="Cambia profilo"
+                                >
+                                    <ArrowLeftRight size={15} />
+                                </span>
                             </>
                         )}
-                    </div>
+                    </button>
                 </div>
             </aside>
         </>

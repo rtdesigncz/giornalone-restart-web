@@ -19,8 +19,13 @@ import {
     RefreshCw,
     BarChart3,
     MessageSquare,
+    KanbanSquare,
+    ArrowLeftRight,
+    ShieldCheck,
 } from "lucide-react";
 import { createPortal } from "react-dom";
+import { useProfile } from "@/contexts/ProfileContext";
+import { PROFILE_ACCENT_STYLES } from "@/lib/workspaceTypes";
 
 type NavItem = 
   | { type?: "link"; label: string; href: string; icon: any }
@@ -29,6 +34,7 @@ type NavItem =
 const NAV_ITEMS: NavItem[] = [
     { label: "Dashboard", href: "/", icon: LayoutDashboard },
     { label: "Agenda", href: "/agenda", icon: CalendarCheck },
+    { label: "Task & Note", href: "/tasks", icon: KanbanSquare },
     { type: "divider", id: "mdiv-1" },
     { label: "Clienti", href: "/clienti", icon: Contact2 },
     { label: "Rinnovi", href: "/rinnovi", icon: RefreshCw },
@@ -48,6 +54,8 @@ export default function MobileNav() {
     const pathname = usePathname();
     const [isOpen, setIsOpen] = useState(false);
     const [mounted, setMounted] = useState(false);
+    const { activeProfile, openPicker } = useProfile();
+    const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
 
     useEffect(() => {
         setMounted(true);
@@ -74,9 +82,24 @@ export default function MobileNav() {
         <>
             {/* Top Header */}
             <header className="fixed top-0 left-0 right-0 h-16 bg-white border-b border-slate-200 z-40 md:hidden flex items-center justify-between px-4 shadow-sm">
-                <div className="w-10"></div>
+                <button
+                    type="button"
+                    onClick={openPicker}
+                    className="flex items-center gap-1.5 py-1 px-2 rounded-xl border border-slate-200 bg-slate-50 active:scale-95 transition-all"
+                    title="Cambia profilo"
+                >
+                    <span className={cn(
+                        "h-7 w-7 rounded-lg flex items-center justify-center font-black text-[11px]",
+                        profileAccent ? profileAccent.avatarBg : "bg-slate-800 text-white"
+                    )}>
+                        {activeProfile?.initials || "?"}
+                    </span>
+                    <span className="text-xs font-bold text-slate-700 max-w-[72px] truncate">
+                        {activeProfile?.name || "Profilo"}
+                    </span>
+                </button>
                 <div className="flex items-center justify-center">
-                    <img src="/app-logo.png" alt="Restart" className="h-10 w-auto object-contain" />
+                    <img src="/app-logo.png" alt="Restart" className="h-9 w-auto object-contain" />
                 </div>
                 <button
                     onClick={() => setIsOpen(true)}
@@ -146,7 +169,34 @@ export default function MobileNav() {
                             })}
                         </div>
 
-                        <div className="p-4 border-t border-slate-100">
+                        <div className="p-4 border-t border-slate-100 space-y-3">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setIsOpen(false);
+                                    openPicker();
+                                }}
+                                className="w-full flex items-center gap-3 p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition-colors text-left"
+                            >
+                                <div className={cn(
+                                    "h-9 w-9 rounded-lg flex items-center justify-center font-black text-xs shrink-0",
+                                    profileAccent ? profileAccent.avatarBg : "bg-slate-800 text-white"
+                                )}>
+                                    {activeProfile?.initials || "?"}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <div className="text-sm font-bold text-slate-900 truncate flex items-center gap-1">
+                                        {activeProfile?.name || "Scegli profilo"}
+                                        {activeProfile?.role === "manager" && (
+                                            <ShieldCheck size={14} className="text-indigo-600 shrink-0" />
+                                        )}
+                                    </div>
+                                    <div className="text-[11px] font-medium text-slate-500">
+                                        Tocca per cambiare profilo
+                                    </div>
+                                </div>
+                                <ArrowLeftRight size={16} className="text-slate-400 shrink-0" />
+                            </button>
                             <div className="text-xs text-center text-slate-400">
                                 © {new Date().getFullYear()} Restart Fitness Club
                             </div>

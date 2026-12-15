@@ -37,6 +37,8 @@ import {
 import { cn } from "@/lib/utils";
 import { cleanPhone } from "@/lib/whatsapp";
 import QuickAutoSendModal from "@/components/whatsapp/QuickAutoSendModal";
+import { useProfile } from "@/contexts/ProfileContext";
+import { PROFILE_ACCENT_STYLES } from "@/lib/workspaceTypes";
 import {
     formatItalianDayMonth,
     normalizeWhatsAppPhone,
@@ -124,6 +126,9 @@ const formatDate = (dateString?: string | null) => {
 };
 
 export default function ConsegnaPassClient() {
+    const { activeProfile, isMine } = useProfile();
+    const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
+    const mineLabel = activeProfile?.role === "desk" ? "DESK" : "TUO";
     const [gestioni, setGestioni] = useState<Gestione[]>([]);
     const [selectedGestioneId, setSelectedGestioneId] = useState<string | null>(null);
     const [passItems, setPassItems] = useState<PassItem[]>([]);
@@ -2033,13 +2038,28 @@ Che ne pensi? Facci sapere, grazie di cuore!`;
                                         const meta = parsePassItemMeta(item.note);
                                         const sync = item.agenda_sync;
                                         const isUrgentDelivery = activeTab === "distribuzione" && shouldHighlightDelivery(item);
+                                        const slotConsulenti = sync
+                                            ? [
+                                                  ...(sync.trials || []).map((sl) => sl?.consulente),
+                                                  sync.sold_consulente,
+                                              ].filter(Boolean)
+                                            : [];
+                                        const rowIsMine =
+                                            (activeProfile?.role === "desk" && isUrgentDelivery) ||
+                                            slotConsulenti.some((name) =>
+                                                isMine({ consulenteName: String(name) })
+                                            );
 
                                         return (
                                             <tr
                                                 key={item.id}
                                                 className={cn(
                                                     "hover:bg-slate-50/80 transition-colors group",
-                                                    isUrgentDelivery ? "bg-amber-50/40 hover:bg-amber-50/70" : ""
+                                                    rowIsMine && profileAccent
+                                                        ? `${profileAccent.softBg} border-l-4 ${profileAccent.borderLeft}`
+                                                        : isUrgentDelivery
+                                                        ? "bg-amber-50/40 hover:bg-amber-50/70"
+                                                        : ""
                                                 )}
                                             >
                                                 {activeTab === "distribuzione" ? (
@@ -2337,6 +2357,7 @@ Che ne pensi? Facci sapere, grazie di cuore!`;
                               cognome: selectedReferralForApp.referral_cognome,
                               telefono: selectedReferralForApp.referral_telefono,
                               section: "APPUNTAMENTI (Pianificazione)",
+                              fonte: "PASS",
                               note: `Referral di ${selectedReferralForApp.cliente_nome} ${selectedReferralForApp.cliente_cognome} - ${selectedAppointmentStep}° Incontro - ${selectedGestione?.nome || ""}`,
                           }
                         : undefined

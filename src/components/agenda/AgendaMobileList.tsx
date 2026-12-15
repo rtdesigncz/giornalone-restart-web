@@ -12,6 +12,8 @@ import EntryCard from "../EntryCard";
 import { deleteEntryWithRinnoviSync } from "@/lib/agendaDeleteUtils";
 
 import AgendaMobileBar from "./AgendaMobileBar";
+import { useProfile } from "@/contexts/ProfileContext";
+import { PROFILE_ACCENT_STYLES } from "@/lib/workspaceTypes";
 
 // ... existing imports ...
 
@@ -31,6 +33,9 @@ export default function AgendaMobileList({
         const router = useRouter();
     const sp = useSearchParams();
     const dateParam = sp?.get("date") ?? getLocalDateISO();
+    const { activeProfile, isMine } = useProfile();
+    const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
+    const mineLabel = activeProfile?.role === "desk" ? "DESK" : "TUO";
     
     const highlightId = sp?.get("highlight");
     const [flashId, setFlashId] = useState<string | null>(null);
@@ -274,7 +279,13 @@ export default function AgendaMobileList({
                         )}
                     </div>
                 ) : (
-                    filteredRows.map((row) => (
+                    filteredRows.map((row) => {
+                        const rowIsMine = isMine({
+                            consulenteId: row.consulente_id || row.consulente?.id,
+                            consulenteName: row.consulente?.name,
+                            section,
+                        });
+                        return (
                         <div key={row.id} id={`row-${row.id}`} className={cn("transition-all duration-700 rounded-2xl", flashId === String(row.id) ? "ring-4 ring-amber-400 scale-[1.02]" : "")}><EntryCard
                             row={row}
                             onEdit={handleEdit}
@@ -284,9 +295,14 @@ export default function AgendaMobileList({
                             onOutcomeClick={handleOutcomeClick}
                             onToggleContattato={handlePhoneToggle}
                             onDuplicate={handleDuplicate}
+                            isMine={rowIsMine}
+                            mineBadgeLabel={mineLabel}
+                            mineBorderClass={profileAccent?.borderLeft}
+                            mineBadgeClass={profileAccent ? `${profileAccent.badgeBg} ${profileAccent.badgeText} ${profileAccent.pillBorder}` : undefined}
                         />
                         </div>
-                    ))
+                        );
+                    })
                 )}
             </div>
 

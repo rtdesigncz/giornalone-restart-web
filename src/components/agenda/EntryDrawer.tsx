@@ -485,6 +485,7 @@ export default function EntryDrawer({
                         telefono: entry.telefono,
                         consulente_id: entry.consulente_id || "",
                         tipo_abbonamento_id: entry.tipo_abbonamento_id || "",
+                        fonte: entry.fonte || "",
                         note: entry.note,
                         miss: false, venduto: false, presentato: false, negativo: false, assente: false, comeback: false, contattato: false, whatsapp_sent: false
                     });
@@ -501,6 +502,7 @@ export default function EntryDrawer({
                     telefono: initialData.telefono || "",
                     consulente_id: initialData.consulente_id || "",
                     tipo_abbonamento_id: initialData.tipo_abbonamento_id || "",
+                    fonte: initialData.fonte || "",
                     note: initialData.note || "",
                     miss: false, venduto: false, presentato: false, negativo: false, assente: false, comeback: false, contattato: false, whatsapp_sent: false
                 });
@@ -509,7 +511,7 @@ export default function EntryDrawer({
                     section: section || "APPUNTAMENTI (Pianificazione)",
                     entry_date: date || new Date().toISOString().split('T')[0],
                     entry_time: "",
-                    nome: "", cognome: "", telefono: "", consulente_id: "", tipo_abbonamento_id: "", note: "",
+                    nome: "", cognome: "", telefono: "", consulente_id: "", tipo_abbonamento_id: "", fonte: "", note: "",
                     miss: false, venduto: false, presentato: false, negativo: false, assente: false, comeback: false, contattato: false, whatsapp_sent: false
                 });
             }
@@ -633,6 +635,7 @@ export default function EntryDrawer({
                 client_id: resolvedClientId,
                 consulente_id: formData.consulente_id || null,
                 tipo_abbonamento_id: resolvedTipoId,
+                fonte: formData.fonte || null,
                 note: formData.note || "",
                 miss: !!formData.miss,
                 venduto: !!formData.venduto,
@@ -1164,6 +1167,29 @@ export default function EntryDrawer({
                             <div></div>
                         )}
                     </div>
+
+                    {/* Opzione esplicita: Appuntamento Pass (solo in Appuntamenti / Miss) */}
+                    {(effectiveSection === "APPUNTAMENTI (Pianificazione)" ||
+                        effectiveSection === "MISS CON APPUNTAMENTO") && (
+                        <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-purple-200/80 bg-purple-50/50 hover:bg-purple-50 transition-colors cursor-pointer select-none">
+                            <div className="min-w-0">
+                                <div className="text-xs font-extrabold text-purple-900 flex items-center gap-1.5">
+                                    <span>🎟️ Appuntamento Pass (Attivazione / Prova)</span>
+                                </div>
+                                <div className="text-[11px] font-medium text-purple-700/80 mt-0.5">
+                                    Se attivo, nei Task la spunta <b>Presentato</b> vale già come esito chiuso.
+                                </div>
+                            </div>
+                            <input
+                                type="checkbox"
+                                checked={String(formData.fonte || "").trim().toUpperCase() === "PASS"}
+                                onChange={(e) =>
+                                    handleChange("fonte", e.target.checked ? "PASS" : "")
+                                }
+                                className="h-5 w-5 rounded border-purple-300 text-purple-600 focus:ring-purple-500 cursor-pointer shrink-0"
+                            />
+                        </label>
+                    )}
 
                     {/* AVVISO SOVRAPPOSIZIONE / CONFLITTO ORARIO CON SPOTLIGHT */}
                     {activeConflicts.length > 0 && (
