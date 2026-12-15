@@ -54,7 +54,7 @@ export default function MobileNav() {
     const pathname = usePathname();
     const [isOpen, setIsOpen] = useState(false);
     const [mounted, setMounted] = useState(false);
-    const { activeProfile, openPicker } = useProfile();
+    const { activeProfile, isManager, openPicker } = useProfile();
     const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
 
     useEffect(() => {
@@ -139,7 +139,13 @@ export default function MobileNav() {
                         </div>
 
                         <div className="flex-1 overflow-y-auto py-4 px-3 space-y-1">
-                            {NAV_ITEMS.map((item) => {
+                            {NAV_ITEMS.filter((item) => {
+                                if (!isManager) {
+                                    if (item.type === "divider" && item.id === "mdiv-4") return false;
+                                    if (item.type !== "divider" && item.href === "/settings") return false;
+                                }
+                                return true;
+                            }).map((item) => {
                                 if (item.type === "divider") {
                                     return <div key={item.id} className="my-2 border-t border-slate-100 mx-2" />;
                                 }

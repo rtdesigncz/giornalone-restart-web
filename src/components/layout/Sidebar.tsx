@@ -34,7 +34,7 @@ const NAV_ITEMS: NavItem[] = [
 export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose: () => void; }) {
     const pathname = usePathname();
     const [collapsed, setCollapsed] = useState(false);
-    const { activeProfile, openPicker } = useProfile();
+    const { activeProfile, isManager, openPicker } = useProfile();
     const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
 
     useEffect(() => {
@@ -88,7 +88,13 @@ export default function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose:
                 </div>
 
                 <nav className="flex-1 overflow-y-auto py-5 px-3 space-y-1.5 custom-scrollbar">
-                    {NAV_ITEMS.map((item) => {
+                    {NAV_ITEMS.filter((item) => {
+                        if (!isManager) {
+                            if (item.type === "divider" && item.id === "div-4") return false;
+                            if (item.type !== "divider" && item.href === "/settings") return false;
+                        }
+                        return true;
+                    }).map((item) => {
                         if (item.type === "divider") {
                             return (
                                 <div 

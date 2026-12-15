@@ -16,7 +16,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical, Plus, Trash2, Send, Loader2, Pencil, Check, X, Sliders, Sparkles, Users, Tag, Tv, ShieldCheck } from "lucide-react";
+import { GripVertical, Plus, Trash2, Send, Loader2, Pencil, Check, X, Sliders, Sparkles, Users, Tag, Tv, ShieldCheck, Lock, ArrowLeft } from "lucide-react";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 import TvDisplaySettings from "./TvDisplaySettings";
 import ManagerSecuritySettings from "./ManagerSecuritySettings";
@@ -84,7 +85,7 @@ function SortableRow({
 // --------------------------------------------
 
 export default function SettingsPage() {
-  const { isManager } = useProfile();
+  const { isManager, loadingProfiles, openPicker } = useProfile();
   const [activeTab, setActiveTab] = useState<"consulenti" | "tipi" | "tv" | "security">("consulenti");
   const [consulenti, setConsulenti] = useState<Consulente[]>([]);
   const [tipi, setTipi] = useState<Tipo[]>([]);
@@ -132,8 +133,10 @@ export default function SettingsPage() {
   }
 
   useEffect(() => {
-    fetchAll();
-  }, []);
+    if (isManager) {
+      fetchAll();
+    }
+  }, [isManager]);
 
   // ------- Add / Delete / Send -------
   async function addConsulente() {
@@ -307,6 +310,48 @@ export default function SettingsPage() {
 
   const consIds = useMemo(() => consulenti.map((c) => c.id), [consulenti]);
   const tipiIds = useMemo(() => tipi.map((t) => t.id), [tipi]);
+
+  if (loadingProfiles) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center p-6 text-slate-400 gap-3 bg-slate-50">
+        <Loader2 className="w-7 h-7 animate-spin text-[#21b5ba]" />
+        <span className="text-xs font-bold uppercase tracking-wider">Verifica permessi...</span>
+      </div>
+    );
+  }
+
+  if (!isManager) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50">
+        <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-lg p-8 text-center space-y-4">
+          <div className="h-14 w-14 rounded-2xl bg-blue-900 text-white flex items-center justify-center mx-auto shadow-md">
+            <Lock size={26} />
+          </div>
+          <div>
+            <h1 className="text-xl font-black text-slate-900">Accesso riservato</h1>
+            <p className="text-sm text-slate-500 mt-1.5 leading-relaxed">
+              La pagina <b>Impostazioni</b> è accessibile esclusivamente al <b>Club Manager (Roberto)</b>.
+            </p>
+          </div>
+          <div className="pt-2 flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={openPicker}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-950 text-white text-sm font-extrabold shadow-sm transition-colors cursor-pointer"
+            >
+              <ShieldCheck size={16} /> Accedi come Roberto
+            </button>
+            <Link
+              href="/"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold transition-colors"
+            >
+              <ArrowLeft size={15} /> Torna alla Dashboard
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50/50 pb-20 font-sans">
