@@ -5,12 +5,14 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  CollisionDetection,
   DndContext,
   DragEndEvent,
   DragOverlay,
   DragStartEvent,
   PointerSensor,
-  closestCorners,
+  pointerWithin,
+  rectIntersection,
   useDraggable,
   useDroppable,
   useSensor,
@@ -690,14 +692,23 @@ export default function WorkspaceBoard() {
     }
   }, [isManager, loadTeamSummary]);
 
-  // Listen to external updates (e.g. completing a task directly from the reminder popup)
+  // Listen ONLY to external updates (e.g. completing a task from the reminder popup)
   useEffect(() => {
-    const onUpdated = () => {
+    const onUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.source === "board") return;
       if (effectiveOwnerKey) loadBoard(effectiveOwnerKey, true);
     };
     window.addEventListener("gl-workspace-updated", onUpdated);
     return () => window.removeEventListener("gl-workspace-updated", onUpdated);
   }, [effectiveOwnerKey, loadBoard]);
+
+  // Pointer-first collision detection so tall columns (like "Da fare") ALWAYS accept drops reliably
+  const columnCollisionDetection: CollisionDetection = useCallback((args) => {
+    const pointerHits = pointerWithin(args);
+    if (pointerHits.length > 0) return pointerHits;
+    return rectIntersection(args);
+  }, []);
 
   // Auto-open a specific task when coming from a notification link (?task=...)
   useEffect(() => {
@@ -731,15 +742,12 @@ export default function WorkspaceBoard() {
     if (selectedDate === todayISO) {
       return list.filter((t) => {
         if (t.dueDate === todayISO) return true;
-        if (t.dueDate && t.dueDate < todayISO && t.columnId !== "done") {
-          if (t.columnId === "recall" || t.columnId === "waiting") return true;
-          if (isTaskMissingOutcome(t, todayISO, nowHHMM)) return true;
-        }
+        if (t.dueDate && t.dueDate < todayISO && t.columnId !== "done") return true;
         return false;
       }).length;
     }
     return list.filter((t) => t.dueDate === selectedDate).length;
-  }, [board?.tasks, selectedDate, todayISO, nowHHMM]);
+  }, [board?.tasks, selectedDate, todayISO]);
 
   const undatedCount = useMemo(
     () => (board?.tasks || []).filter((t) => !t.dueDate && t.columnId !== "done").length,
@@ -762,14 +770,12 @@ export default function WorkspaceBoard() {
           // Day vs All scope
           if (viewScope === "day") {
             if (selectedDate === todayISO) {
-              // On TODAY: show today's cards + carry forward open pending items (Assenti/Da richiamare, In attesa risposta)
-              // AND past-day Agenda cards still missing an outcome so nothing gets left hanging!
+              // On TODAY: show today's cards + carry forward ALL open pending items from past days
+              // (so dragging between Da fare / Da richiamare / In attesa never makes a card disappear!)
               const isTodayCard = t.dueDate === todayISO;
-              const isCarryForwardPending =
-                Boolean(t.dueDate && t.dueDate < todayISO && t.columnId !== "done") &&
-                (t.columnId === "recall" ||
-                  t.columnId === "waiting" ||
-                  isTaskMissingOutcome(t, todayISO, nowHHMM));
+              const isCarryForwardPending = Boolean(
+                t.dueDate && t.dueDate < todayISO && t.columnId !== "done"
+              );
               if (!isTodayCard && !isCarryForwardPending) return false;
             } else {
               if (t.dueDate !== selectedDate) return false;
@@ -862,7 +868,7 @@ export default function WorkspaceBoard() {
       if (res.ok && data?.board) {
         setBoard(data.board);
         if (isManager) loadTeamSummary();
-        window.dispatchEvent(new CustomEvent("gl-workspace-updated"));
+        window.dispatchEvent(new CustomEvent("gl-workspace-updated", { detail: { source: "board" } }));
       } else {
         loadBoard(board.ownerKey, true);
       }
@@ -916,7 +922,7 @@ export default function WorkspaceBoard() {
         setSelectedTask(refreshed);
         setEditDraft(refreshed ? { ...refreshed, checklist: [...(refreshed.checklist || [])] } : null);
         if (isManager) loadTeamSummary();
-        window.dispatchEvent(new CustomEvent("gl-workspace-updated"));
+        window.dispatchEvent(new CustomEvent("gl-workspace-updated", { detail: { source: "board" } }));
       }
     } finally {
       setSavingTask(false);
@@ -950,7 +956,7 @@ export default function WorkspaceBoard() {
         setSelectedTask(null);
         setEditDraft(null);
         if (isManager) loadTeamSummary();
-        window.dispatchEvent(new CustomEvent("gl-workspace-updated"));
+        window.dispatchEvent(new CustomEvent("gl-workspace-updated", { detail: { source: "board" } }));
       }
     } finally {
       setSavingTask(false);
@@ -1009,7 +1015,7 @@ export default function WorkspaceBoard() {
           setBoard(data.board);
         }
         if (isManager) loadTeamSummary();
-        window.dispatchEvent(new CustomEvent("gl-workspace-updated"));
+        window.dispatchEvent(new CustomEvent("gl-workspace-updated", { detail: { source: "board" } }));
       } else {
         alert(data?.error || "Errore nella creazione del task.");
       }
@@ -1551,7 +1557,7 @@ export default function WorkspaceBoard() {
         ) : (
           <DndContext
             sensors={sensors}
-            collisionDetection={closestCorners}
+            collisionDetection={columnCollisionDetection}
             onDragStart={handleDragStart}
             onDragEnd={handleDragEnd}
           >
