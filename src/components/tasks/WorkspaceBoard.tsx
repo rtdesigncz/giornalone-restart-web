@@ -98,6 +98,12 @@ import ClientAutocompleteInput from "./ClientAutocompleteInput";
 import TeamHealthPanel from "./TeamHealthPanel";
 import ContactAttemptBar from "./ContactAttemptBar";
 
+const PRIORITY_RANK: Record<WorkspacePriority, number> = {
+  high: 0,
+  normal: 1,
+  low: 2,
+};
+
 const RECURRENCE_LABELS: Record<WorkspaceRecurrence, string> = {
   none: "Nessuna",
   daily: "Ogni giorno",
@@ -383,6 +389,18 @@ function TaskCardContent({
             </span>
           )}
 
+          {task.priority === "high" && !isDone && (
+            <span className="inline-flex items-center gap-0.5 text-[9px] font-black px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200">
+              <Flag size={9} /> Alta
+            </span>
+          )}
+
+          {task.priority === "low" && !isDone && (
+            <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200">
+              Bassa
+            </span>
+          )}
+
           {(task.contactAttempts || 0) > 0 && (
             <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
               <PhoneCall size={9} /> {task.contactAttempts}
@@ -486,6 +504,12 @@ function TaskCardContent({
           {task.priority === "high" && !isDone && (
             <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
               <Flag size={9} /> Alta
+            </span>
+          )}
+
+          {task.priority === "low" && !isDone && (
+            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">
+              Bassa
             </span>
           )}
 
@@ -1546,15 +1570,22 @@ export default function WorkspaceBoard() {
       })
       .sort((a, b) => {
         if (a.columnId === b.columnId) {
-          // Put flashing missing-outcome cards at the very top of the column!
+          // 1. Missing-outcome / expired red alerts always at the very top
           const aMissing = isTaskMissingOutcome(a, todayISO, nowHHMM) ? 0 : 1;
           const bMissing = isTaskMissingOutcome(b, todayISO, nowHHMM) ? 0 : 1;
           if (aMissing !== bMissing) return aMissing - bMissing;
 
+          // 2. Priority ordering: Alta (0) -> Normale (1) -> Bassa (2)
+          const prioA = PRIORITY_RANK[a.priority || "normal"] ?? 1;
+          const prioB = PRIORITY_RANK[b.priority || "normal"] ?? 1;
+          if (prioA !== prioB) return prioA - prioB;
+
+          // 3. Chronological ordering (date + time)
           const dateA = `${a.dueDate || "9999-99-99"} ${a.dueTime || "99:99"}`;
           const dateB = `${b.dueDate || "9999-99-99"} ${b.dueTime || "99:99"}`;
           const dtDiff = dateA.localeCompare(dateB);
           if (dtDiff !== 0) return dtDiff;
+
           return (a.order ?? 0) - (b.order ?? 0);
         }
         return 0;
@@ -2681,6 +2712,18 @@ export default function WorkspaceBoard() {
                                       )}
                                     >
                                       {task.agendaOutcome}
+                                    </span>
+                                  )}
+
+                                  {task.priority === "high" && !isDone && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200">
+                                      <Flag size={10} /> Alta
+                                    </span>
+                                  )}
+
+                                  {task.priority === "low" && !isDone && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200">
+                                      Bassa
                                     </span>
                                   )}
 
