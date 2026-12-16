@@ -82,7 +82,7 @@ import {
 } from "@/lib/workspaceTypes";
 import { getSectionLabel } from "@/lib/sections";
 import { getLocalDateISO } from "@/lib/dateUtils";
-import { cleanPhone } from "@/lib/whatsapp";
+import { cleanPhone, getWhatsAppWebUrl } from "@/lib/whatsapp";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabaseClient";
 import { useOutcomeManager } from "@/hooks/useOutcomeManager";
@@ -333,7 +333,7 @@ function TaskCardContent({
                     <Phone size={11} />
                   </a>
                   <a
-                    href={`https://wa.me/${tel.startsWith("39") ? tel : `39${tel}`}`}
+                    href={getWhatsAppWebUrl(task.phone)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="p-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-600 border border-emerald-200/80"
@@ -675,7 +675,7 @@ function TaskCardContent({
               <Phone size={12} />
             </a>
             <a
-              href={`https://wa.me/${tel.startsWith("39") ? tel : `39${tel}`}`}
+              href={getWhatsAppWebUrl(task.phone)}
               target="_blank"
               rel="noopener noreferrer"
               className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 border border-emerald-200/80 transition-colors"
@@ -2795,7 +2795,7 @@ export default function WorkspaceBoard() {
                                       <Phone size={12} />
                                     </a>
                                     <a
-                                      href={`https://wa.me/${tel.startsWith("39") ? tel : `39${tel}`}`}
+                                      href={getWhatsAppWebUrl(task.phone)}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 border border-emerald-200/80"
@@ -2995,11 +2995,7 @@ export default function WorkspaceBoard() {
                         <Phone size={12} /> Chiama
                       </a>
                       <a
-                        href={`https://wa.me/${
-                          cleanPhone(editDraft.phone).startsWith("39")
-                            ? cleanPhone(editDraft.phone)
-                            : `39${cleanPhone(editDraft.phone)}`
-                        }`}
+                        href={getWhatsAppWebUrl(editDraft.phone)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
@@ -3108,11 +3104,7 @@ export default function WorkspaceBoard() {
                         <Phone size={12} /> Chiama
                       </a>
                       <a
-                        href={`https://wa.me/${
-                          cleanPhone(editDraft.phone).startsWith("39")
-                            ? cleanPhone(editDraft.phone)
-                            : `39${cleanPhone(editDraft.phone)}`
-                        }`}
+                        href={getWhatsAppWebUrl(editDraft.phone)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"

@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useProfile } from "@/contexts/ProfileContext";
 import { PROFILE_ACCENT_STYLES, WorkspaceTask } from "@/lib/workspaceTypes";
-import { cleanPhone } from "@/lib/whatsapp";
+import { cleanPhone, getWhatsAppWebUrl } from "@/lib/whatsapp";
 import { getSectionLabel } from "@/lib/sections";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabaseClient";
@@ -465,7 +465,7 @@ export default function TaskReminderNotifier() {
                         <Phone size={11} /> {task.phone}
                       </a>
                       <a
-                        href={`https://wa.me/${tel.startsWith("39") ? tel : `39${tel}`}`}
+                        href={getWhatsAppWebUrl(task.phone)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200"

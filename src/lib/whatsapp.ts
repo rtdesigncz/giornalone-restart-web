@@ -21,6 +21,29 @@ export const cleanPhone = (raw?: string | null) => {
     return n;
 };
 
+/**
+ * Builds a direct WhatsApp Web chat URL (https://web.whatsapp.com/send?phone=39...)
+ * using digits-only international format (no '+' sign, no api.whatsapp.com redirect).
+ */
+export const getWhatsAppWebUrl = (raw?: string | null): string => {
+    if (!raw) return "";
+    const trimmed = raw.trim();
+    let digits = trimmed.replace(/\D/g, "");
+    if (!digits) return "";
+
+    if (trimmed.startsWith("+")) {
+        // Explicit international prefix already provided (e.g. +39..., +41...)
+    } else if (digits.startsWith("00")) {
+        digits = digits.slice(2);
+    } else if (digits.startsWith("39") && digits.length >= 11) {
+        // Already includes Italian country code 39 (avoid breaking 10-digit 391/392/393 mobiles)
+    } else {
+        digits = `39${digits}`;
+    }
+
+    return `https://web.whatsapp.com/send?phone=${digits}`;
+};
+
 export const toHHMM = (t: string | null) => t?.slice(0, 5) || "";
 
 export interface AppointmentSlotLike {
