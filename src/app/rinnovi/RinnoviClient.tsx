@@ -204,7 +204,7 @@ const ActionModal = ({
 };
 
 export default function RinnoviClient() {
-  const { activeProfile, isMine } = useProfile();
+  const { profiles, activeProfile, isMine } = useProfile();
   const profileAccent = activeProfile ? PROFILE_ACCENT_STYLES[activeProfile.accent] : null;
   const mineLabel = activeProfile?.role === "desk" ? "DESK" : "TUO";
   const [mese, setMese] = useState<string>(() => {
@@ -289,7 +289,36 @@ export default function RinnoviClient() {
   const [tempDataRisp, setTempDataRisp] = useState("");
   const [tempMotivoNegativo, setTempMotivoNegativo] = useState("");
   const [tempNote, setTempNote] = useState("");
+  const [tempAssignedOwnerKey, setTempAssignedOwnerKey] = useState<string>("");
   const [addToAgenda, setAddToAgenda] = useState(false);
+
+  const resolveRowAssignedProfile = useCallback(
+    (row: any) => {
+      if (row?.assigned_owner_key) {
+        return profiles.find((p) => p.key === row.assigned_owner_key) || null;
+      }
+      const agName = row?.agenda_entry?.consulente_name;
+      if (agName) {
+        return (
+          profiles.find(
+            (p) => p.name.trim().toLowerCase() === String(agName).trim().toLowerCase()
+          ) || null
+        );
+      }
+      return null;
+    },
+    [profiles]
+  );
+
+  const handleAssignRowProfile = async (itemId: string, ownerKey: string) => {
+    const picked = profiles.find((p) => p.key === ownerKey) || null;
+    await updateItem(itemId, {
+      assigned_owner_key: picked ? picked.key : null,
+      assigned_owner_name: picked ? picked.name : null,
+      assigned_consulente_id: picked ? picked.consulenteId : null,
+    });
+    window.dispatchEvent(new CustomEvent("gl-workspace-updated"));
+  };
 
   // Fetch Abbonamenti Options once
   useEffect(() => {
@@ -381,6 +410,8 @@ export default function RinnoviClient() {
         setTempDataRisp(item.data_risposta || "");
         setTempMotivoNegativo(item.motivo_negativo || "");
         setTempNote(item.note || "");
+        const existingProf = resolveRowAssignedProfile(item);
+        setTempAssignedOwnerKey(existingProf?.key || activeProfile?.key || "");
         setActionModal({ type: "SET_ESITO", item });
       }
     }
@@ -440,6 +471,7 @@ export default function RinnoviClient() {
           cognome: item.client?.cognome || "",
           telefono: item.client?.telefono || "",
           client_id: item.client_id,
+          consulente_id: resolveRowAssignedProfile(item)?.consulenteId || "",
           entry_date: tempDate,
           mese_riferimento: item.mese_riferimento,
           rinnovo_item_id: item.id,
@@ -464,6 +496,8 @@ export default function RinnoviClient() {
         }
       }
 
+      const assignedProf = profiles.find((p) => p.key === tempAssignedOwnerKey) || null;
+
       await updateItem(item.id, {
         contattato: true,
         preso_appuntamento: true,
@@ -473,7 +507,11 @@ export default function RinnoviClient() {
         motivo_negativo: tempEsito === "NEGATIVO" ? tempMotivoNegativo || null : null,
         data_risposta: tempEsito === "IN ATTESA" ? tempDataRisp || null : null,
         note: tempNote || null,
+        assigned_owner_key: assignedProf ? assignedProf.key : null,
+        assigned_owner_name: assignedProf ? assignedProf.name : null,
+        assigned_consulente_id: assignedProf ? assignedProf.consulenteId : null,
       });
+      window.dispatchEvent(new CustomEvent("gl-workspace-updated"));
       setActionModal({ type: null, item: null });
     }
   };
@@ -488,6 +526,7 @@ export default function RinnoviClient() {
       cognome: item.client?.cognome || "",
       telefono: item.client?.telefono || "",
       client_id: item.client_id,
+      consulente_id: resolveRowAssignedProfile(item)?.consulenteId || "",
       entry_date: new Date().toISOString().slice(0, 10),
       mese_riferimento: item.mese_riferimento,
       rinnovo_item_id: item.id,
@@ -1113,9 +1152,11 @@ export default function RinnoviClient() {
                       row.data_risposta < todayStr
                     );
 
+                    const assignedRowProf = resolveRowAssignedProfile(row);
                     const rowIsMine = Boolean(
-                      agenda?.consulente_name &&
-                      isMine({ consulenteName: agenda.consulente_name })
+                      (assignedRowProf && activeProfile && assignedRowProf.key === activeProfile.key) ||
+                        (agenda?.consulente_name &&
+                          isMine({ consulenteName: agenda.consulente_name }))
                     );
 
                     return (
@@ -1206,11 +1247,42 @@ export default function RinnoviClient() {
                             ) : (
                               <span className="text-slate-300 text-xs italic mt-1">Nessun telefono</span>
                             )}
-                            {row.disciplina && (
-                              <span className="text-[10px] font-bold text-cyan-700 bg-cyan-50 border border-cyan-200 px-1.5 py-0.2 rounded mt-1.5 w-fit">
-                                {row.disciplina}
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                              {row.disciplina && (
+                                <span className="text-[10px] font-bold text-cyan-700 bg-cyan-50 border border-cyan-200 px-1.5 py-0.2 rounded w-fit">
+                                  {row.disciplina}
+                                </span>
+                              )}
+
+                              {/* Inline profile assignment selector (routes Rinnovo "IN ATTESA" to the right Task board!) */}
+                              <div className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-1.5 py-0.5 shadow-2xs">
+                                {assignedRowProf ? (
+                                  <span
+                                    className={cn(
+                                      "h-3.5 w-3.5 rounded-full text-[8px] font-black flex items-center justify-center shrink-0",
+                                      PROFILE_ACCENT_STYLES[assignedRowProf.accent].avatarBg
+                                    )}
+                                  >
+                                    {assignedRowProf.initials.slice(0, 1)}
+                                  </span>
+                                ) : (
+                                  <Users size={10} className="text-slate-400 shrink-0" />
+                                )}
+                                <select
+                                  value={assignedRowProf?.key || ""}
+                                  onChange={(e) => handleAssignRowProfile(row.id, e.target.value)}
+                                  className="text-[10px] font-bold text-slate-700 bg-transparent outline-none cursor-pointer pr-0.5 max-w-[100px]"
+                                  title="Assegna questo rinnovo a un consulente / Desk (determina la bacheca Task)"
+                                >
+                                  <option value="">Assegna...</option>
+                                  {profiles.map((p) => (
+                                    <option key={p.key} value={p.key}>
+                                      {p.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
                           </div>
                         </td>
 
@@ -1716,6 +1788,24 @@ export default function RinnoviClient() {
                   />
                 </div>
               )}
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-500 uppercase">
+                  Assegnato a (Bacheca Task)
+                </label>
+                <CustomSelect
+                  options={[
+                    { value: "", label: "— Nessuno (va al Desk se in attesa) —" },
+                    ...profiles.map((p) => ({
+                      value: p.key,
+                      label: `${p.name} (${p.subtitle})`,
+                    })),
+                  ]}
+                  value={tempAssignedOwnerKey}
+                  onChange={(v) => setTempAssignedOwnerKey(v)}
+                  placeholder="— Scegli a chi assegnare —"
+                />
+              </div>
 
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-500 uppercase">Note Aggiuntive</label>

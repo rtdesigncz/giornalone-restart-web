@@ -20,14 +20,18 @@ import {
 } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
 import {
+  Activity,
+  AlarmClock,
   AlertCircle,
   Bell,
   BellOff,
   BellRing,
   Calendar,
   CalendarCheck,
+  CalendarClock,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -35,14 +39,21 @@ import {
   Flag,
   GripVertical,
   KanbanSquare,
+  LayoutGrid,
+  List,
   Loader2,
   Lock,
   MessageCircle,
   NotebookPen,
+  PanelRightClose,
+  PanelRightOpen,
   Phone,
+  PhoneCall,
   Pin,
   Plus,
   RefreshCw,
+  Repeat,
+  Rows3,
   Search,
   Send,
   ShieldCheck,
@@ -58,12 +69,14 @@ import { useProfile } from "@/contexts/ProfileContext";
 import {
   AppProfile,
   PROFILE_ACCENT_STYLES,
+  TeamMemberHealth,
   WORKSPACE_COLUMNS,
   WorkspaceBoardData,
   WorkspaceChecklistItem,
   WorkspaceColumnId,
   WorkspaceColumnMeta,
   WorkspacePriority,
+  WorkspaceRecurrence,
   WorkspaceStickyNote,
   WorkspaceTask,
 } from "@/lib/workspaceTypes";
@@ -71,7 +84,26 @@ import { getSectionLabel } from "@/lib/sections";
 import { getLocalDateISO } from "@/lib/dateUtils";
 import { cleanPhone } from "@/lib/whatsapp";
 import { cn } from "@/lib/utils";
+import { supabase } from "@/lib/supabaseClient";
+import { useOutcomeManager } from "@/hooks/useOutcomeManager";
+import OutcomeButtons from "@/components/outcomes/OutcomeButtons";
+import {
+  AbsentPopup,
+  ReschedulePopup,
+  SalePopup,
+  VerifyPopup,
+} from "@/components/outcomes/OutcomePopups";
+import EntryDrawer, { isRenewalSection } from "@/components/agenda/EntryDrawer";
 import ClientAutocompleteInput from "./ClientAutocompleteInput";
+import TeamHealthPanel from "./TeamHealthPanel";
+import ContactAttemptBar from "./ContactAttemptBar";
+
+const RECURRENCE_LABELS: Record<WorkspaceRecurrence, string> = {
+  none: "Nessuna",
+  daily: "Ogni giorno",
+  weekly: "Ogni settimana",
+  monthly: "Ogni mese",
+};
 
 const SECTION_BADGE_COLORS: Record<string, string> = {
   "APPUNTAMENTI (Pianificazione)": "bg-sky-50 text-sky-700 border-sky-200",
@@ -148,12 +180,21 @@ function getRomeCurrentHHMM(): string {
 }
 
 /**
- * True when an Agenda appointment has already passed (past day OR today with passed time)
- * and STILL has no outcome recorded in Agenda -> card flashes so it never gets left hanging!
+ * True when:
+ * 1) An Agenda appointment has already passed (past day OR today with passed time)
+ *    and STILL has no outcome recorded in Agenda; OR
+ * 2) A synced Rinnovo "IN ATTESA" has an expired data_risposta (< todayISO) and is still open.
+ * Both escalate into "Da fare" and render in solid high-contrast RED so nothing stays hanging!
  */
 function isTaskMissingOutcome(task: WorkspaceTask, todayISO: string, nowHHMM: string): boolean {
-  if (task.sourceType !== "agenda") return false;
   if (task.columnId === "done") return false;
+  if (task.sourceType === "rinnovo") {
+    return (
+      task.agendaOutcome === "Rinnovo In Attesa" &&
+      Boolean(task.dueDate && task.dueDate < todayISO)
+    );
+  }
+  if (task.sourceType !== "agenda") return false;
   if (task.agendaOutcome) return false;
   if (!task.dueDate) return false;
   if (task.dueDate < todayISO) return true;
@@ -164,18 +205,35 @@ function isTaskMissingOutcome(task: WorkspaceTask, todayISO: string, nowHHMM: st
 // ============================================================
 // Draggable Task Card
 // ============================================================
+type TaskViewMode = "cards" | "compact" | "list";
+
+function getCompactSourceLabel(task: WorkspaceTask): string {
+  if (task.sourceType === "rinnovo") return "Rinnovo";
+  if (task.sourceType === "manual") return "Task";
+  const sec = (task.agendaSection || "").toUpperCase();
+  if (sec.includes("TELEFONIC")) return "Telefonico";
+  if (sec.includes("VERIFICH")) return "Verifica";
+  if (sec.includes("RINNOV")) return "Rinnovo";
+  if (sec.includes("MISS")) return "Miss App.";
+  return "Appunt.";
+}
+
 function TaskCardContent({
   task,
   todayISO,
   nowHHMM,
   onClick,
+  onQuickReschedule,
   isOverlay = false,
+  compact = false,
 }: {
   task: WorkspaceTask;
   todayISO: string;
   nowHHMM: string;
   onClick?: () => void;
+  onQuickReschedule?: (task: WorkspaceTask) => void;
   isOverlay?: boolean;
+  compact?: boolean;
 }) {
   const isDone = task.columnId === "done";
   const missingOutcome = isTaskMissingOutcome(task, todayISO, nowHHMM);
@@ -185,6 +243,180 @@ function TaskCardContent({
   const checklistDone = task.checklist?.filter((c) => c.done).length || 0;
   const hasNotes = Boolean(task.personalNotes?.trim() || task.agendaNote?.trim());
   const tel = task.phone ? cleanPhone(task.phone) : "";
+
+  if (compact) {
+    return (
+      <div
+        onClick={onClick}
+        className={cn(
+          "group relative rounded-xl border px-2.5 py-2 select-none",
+          isOverlay
+            ? "bg-white shadow-2xl border-[#21b5ba] cursor-grabbing"
+            : missingOutcome
+              ? "bg-rose-50 border-2 border-rose-500 border-l-[5px] border-l-rose-600 shadow-2xs cursor-pointer"
+              : task.sourceType === "rinnovo" && !isDone
+                ? "bg-white border-slate-200/90 border-l-4 border-l-violet-500 hover:border-slate-300 hover:shadow-xs cursor-pointer"
+                : isOverdue
+                  ? "bg-white border-slate-200/90 border-l-4 border-l-amber-500 hover:border-slate-300 hover:shadow-xs cursor-pointer"
+                  : task.priority === "high" && !isDone
+                    ? "bg-white border-slate-200/90 border-l-4 border-l-rose-500 hover:border-slate-300 hover:shadow-xs cursor-pointer"
+                    : "bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-xs cursor-pointer",
+          isDone && "opacity-75"
+        )}
+      >
+        {/* Line 1: Time + Title + micro actions */}
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            {(task.dueTime || task.dueDate) && (
+              <span
+                className={cn(
+                  "text-[10px] font-black px-1.5 py-0.5 rounded-md shrink-0 tabular-nums",
+                  missingOutcome
+                    ? "bg-rose-600 text-white"
+                    : isOverdue
+                      ? "bg-rose-100 text-rose-700"
+                      : isToday
+                        ? "bg-[#21b5ba]/15 text-[#147d81]"
+                        : "bg-slate-100 text-slate-600"
+                )}
+              >
+                {task.dueTime
+                  ? isToday
+                    ? task.dueTime
+                    : `${task.dueDate?.slice(8, 10)}/${task.dueDate?.slice(5, 7)} ${task.dueTime}`
+                  : isToday
+                    ? "Oggi"
+                    : `${task.dueDate?.slice(8, 10)}/${task.dueDate?.slice(5, 7)}`}
+              </span>
+            )}
+            <h4
+              className={cn(
+                "font-extrabold text-xs text-slate-900 truncate",
+                isDone && "line-through text-slate-500"
+              )}
+              title={task.title}
+            >
+              {task.title}
+            </h4>
+          </div>
+
+          {!isOverlay && (
+            <div
+              className="flex items-center gap-1 shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {task.sourceType === "agenda" &&
+                task.columnId === "recall" &&
+                onQuickReschedule && (
+                  <button
+                    type="button"
+                    onClick={() => onQuickReschedule(task)}
+                    className="p-1 rounded-md bg-amber-500 hover:bg-amber-600 text-white cursor-pointer"
+                    title="Riprogramma in Agenda"
+                  >
+                    <CalendarClock size={11} />
+                  </button>
+                )}
+              {tel && (
+                <>
+                  <a
+                    href={`tel:${tel}`}
+                    className="p-1 rounded-md bg-slate-50 hover:bg-sky-50 text-slate-500 hover:text-sky-600 border border-slate-200/80"
+                    title={`Chiama ${task.phone}`}
+                  >
+                    <Phone size={11} />
+                  </a>
+                  <a
+                    href={`https://wa.me/${tel.startsWith("39") ? tel : `39${tel}`}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="p-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-600 border border-emerald-200/80"
+                    title={`WhatsApp ${task.phone}`}
+                  >
+                    <MessageCircle size={11} />
+                  </a>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Line 2: Compact status / alert / metadata pills */}
+        <div className="mt-1.5 flex items-center gap-1 flex-wrap">
+          {missingOutcome ? (
+            <span className="inline-flex items-center gap-0.5 text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md bg-rose-600 text-white">
+              <AlertCircle size={9} />
+              {task.sourceType === "rinnovo" ? "Risposta scaduta" : "Esito mancante"}
+            </span>
+          ) : (
+            <span
+              className={cn(
+                "text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-md border",
+                task.sourceType === "rinnovo"
+                  ? "bg-violet-50 text-violet-800 border-violet-200"
+                  : task.sourceType === "agenda" && task.agendaSection
+                    ? SECTION_BADGE_COLORS[task.agendaSection] ||
+                      "bg-cyan-50 text-cyan-700 border-cyan-200"
+                    : "bg-slate-100 text-slate-600 border-slate-200"
+              )}
+            >
+              {getCompactSourceLabel(task)}
+            </span>
+          )}
+
+          {task.agendaOutcome && !missingOutcome && (
+            <span
+              className={cn(
+                "text-[9px] font-bold px-1.5 py-0.5 rounded-md border",
+                task.agendaOutcome === "Assente"
+                  ? "bg-amber-100 text-amber-900 border-amber-300"
+                  : task.agendaOutcome === "Rinnovo In Attesa"
+                    ? "bg-violet-50 text-violet-800 border-violet-200"
+                    : task.agendaOutcome.includes("Miss")
+                      ? "bg-orange-50 text-orange-700 border-orange-200"
+                      : task.agendaOutcome === "Negativo"
+                        ? "bg-rose-50 text-rose-700 border-rose-200"
+                        : "bg-emerald-50 text-emerald-700 border-emerald-200"
+              )}
+            >
+              {task.agendaOutcome}
+            </span>
+          )}
+
+          {(task.contactAttempts || 0) > 0 && (
+            <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+              <PhoneCall size={9} /> {task.contactAttempts}
+            </span>
+          )}
+
+          {task.reminderDate && task.reminderTime && !isDone && (
+            <span className="inline-flex items-center gap-0.5 text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-200">
+              <AlarmClock size={9} />
+              {task.reminderDate === todayISO
+                ? task.reminderTime
+                : `${task.reminderDate.slice(8, 10)}/${task.reminderDate.slice(5, 7)} ${task.reminderTime}`}
+            </span>
+          )}
+
+          {checklistTotal > 0 && (
+            <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600">
+              <CheckSquare size={9} /> {checklistDone}/{checklistTotal}
+            </span>
+          )}
+
+          {task.recurrence && task.recurrence !== "none" && (
+            <span className="inline-flex items-center text-[9px] font-bold px-1 py-0.5 rounded-md bg-cyan-50 text-cyan-700 border border-cyan-200">
+              <Repeat size={9} />
+            </span>
+          )}
+
+          {hasNotes && (
+            <NotebookPen size={10} className="text-slate-400 ml-auto" />
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -201,11 +433,14 @@ function TaskCardContent({
         isDone && "opacity-80"
       )}
     >
-      {/* Missing outcome static high-contrast red banner */}
+      {/* Missing outcome / expired waiting static high-contrast red banner */}
       {missingOutcome && !isOverlay && (
         <div className="mb-2 flex items-center justify-between gap-1.5 px-2.5 py-1 rounded-xl bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider">
           <span className="inline-flex items-center gap-1">
-            <AlertCircle size={12} /> Esito mancante in Agenda
+            <AlertCircle size={12} />
+            {task.sourceType === "rinnovo"
+              ? "Risposta scaduta (Rinnovo)"
+              : "Esito mancante in Agenda"}
           </span>
           <span className="text-[9px] opacity-90">Da chiudere</span>
         </div>
@@ -224,10 +459,21 @@ function TaskCardContent({
               <CalendarCheck size={10} />
               {getSectionLabel(task.agendaSection)}
             </span>
+          ) : task.sourceType === "rinnovo" ? (
+            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-full border bg-violet-100 text-violet-800 border-violet-300">
+              <RefreshCw size={10} />
+              Rinnovo in attesa
+            </span>
           ) : (
             <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-full border bg-slate-100 text-slate-600 border-slate-200">
               <StickyNote size={10} />
               Task libero
+            </span>
+          )}
+
+          {task.recurrence && task.recurrence !== "none" && (
+            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-cyan-50 text-cyan-800 border border-cyan-200">
+              <Repeat size={9} /> {RECURRENCE_LABELS[task.recurrence]}
             </span>
           )}
 
@@ -283,18 +529,24 @@ function TaskCardContent({
                 task.agendaOutcome === "Venduto" ||
                 task.agendaOutcome === "Contattato" ||
                 task.agendaOutcome === "Presentato" ||
-                task.agendaOutcome === "Presentato (Pass)"
+                task.agendaOutcome === "Presentato (Pass)" ||
+                task.agendaOutcome.includes("RINNOVO") ||
+                task.agendaOutcome.includes("INTEGRAZIONE")
                   ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                   : task.agendaOutcome === "Assente"
                     ? "bg-amber-100 text-amber-900 border-amber-300"
-                    : task.agendaOutcome.includes("Miss")
-                      ? "bg-orange-50 text-orange-700 border-orange-200"
-                      : "bg-rose-50 text-rose-700 border-rose-200"
+                    : task.agendaOutcome === "Rinnovo In Attesa"
+                      ? "bg-violet-50 text-violet-800 border-violet-200"
+                      : task.agendaOutcome.includes("Miss")
+                        ? "bg-orange-50 text-orange-700 border-orange-200"
+                        : "bg-rose-50 text-rose-700 border-rose-200"
               )}
             >
               {task.agendaOutcome === "Assente"
                 ? "Assente — Da riprogrammare"
-                : `Esito: ${task.agendaOutcome}`}
+                : task.agendaOutcome === "Rinnovo In Attesa"
+                  ? "In attesa risposta (Rinnovi)"
+                  : `Esito: ${task.agendaOutcome}`}
             </span>
           )}
           {task.agendaDetached && (
@@ -317,6 +569,22 @@ function TaskCardContent({
         </p>
       )}
 
+      {/* Quick "Riprogramma in Agenda" action directly on Assente / recall Agenda cards */}
+      {!isOverlay &&
+        task.sourceType === "agenda" &&
+        task.columnId === "recall" &&
+        onQuickReschedule && (
+          <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => onQuickReschedule(task)}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-extrabold shadow-2xs transition-colors cursor-pointer"
+            >
+              <CalendarClock size={13} /> Riprogramma in Agenda
+            </button>
+          </div>
+        )}
+
       {/* Footer metadata */}
       <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -334,6 +602,22 @@ function TaskCardContent({
               <Clock size={11} />
               {isToday ? "Oggi" : formatShortDateIT(task.dueDate)}
               {task.dueTime ? ` • ${task.dueTime}` : ""}
+            </span>
+          )}
+
+          {task.reminderDate && task.reminderTime && !isDone && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-1.5 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-200">
+              <AlarmClock size={10} />
+              {task.reminderDate === todayISO
+                ? task.reminderTime
+                : `${task.reminderDate.slice(8, 10)}/${task.reminderDate.slice(5, 7)} ${task.reminderTime}`}
+            </span>
+          )}
+
+          {(task.contactAttempts || 0) > 0 && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+              <PhoneCall size={10} />
+              {task.contactAttempts}
             </span>
           )}
 
@@ -387,11 +671,15 @@ function DraggableTaskCard({
   todayISO,
   nowHHMM,
   onClick,
+  onQuickReschedule,
+  compact = false,
 }: {
   task: WorkspaceTask;
   todayISO: string;
   nowHHMM: string;
   onClick: () => void;
+  onQuickReschedule: (task: WorkspaceTask) => void;
+  compact?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: task.id,
@@ -405,7 +693,14 @@ function DraggableTaskCard({
 
   return (
     <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
-      <TaskCardContent task={task} todayISO={todayISO} nowHHMM={nowHHMM} onClick={onClick} />
+      <TaskCardContent
+        task={task}
+        todayISO={todayISO}
+        nowHHMM={nowHHMM}
+        onClick={onClick}
+        onQuickReschedule={onQuickReschedule}
+        compact={compact}
+      />
     </div>
   );
 }
@@ -417,6 +712,10 @@ function DroppableColumn({
   nowHHMM,
   onCardClick,
   onQuickAdd,
+  onQuickReschedule,
+  compact = false,
+  collapsed = false,
+  onToggleCollapse,
 }: {
   column: WorkspaceColumnMeta;
   tasks: WorkspaceTask[];
@@ -424,8 +723,48 @@ function DroppableColumn({
   nowHHMM: string;
   onCardClick: (task: WorkspaceTask) => void;
   onQuickAdd: (colId: WorkspaceColumnId) => void;
+  onQuickReschedule: (task: WorkspaceTask) => void;
+  compact?: boolean;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
 }) {
   const { isOver, setNodeRef } = useDroppable({ id: column.id });
+
+  if (collapsed) {
+    return (
+      <div
+        ref={setNodeRef}
+        onClick={onToggleCollapse}
+        title={`Espandi "${column.title}" (${tasks.length}) — puoi anche trascinare qui una card`}
+        className={cn(
+          "flex xl:flex-col items-center justify-between xl:justify-start gap-2.5 rounded-2xl border p-3 xl:py-3.5 xl:px-1.5 transition-all cursor-pointer xl:min-h-[calc(100vh-230px)] select-none",
+          isOver
+            ? "border-[#21b5ba] bg-cyan-50/70 ring-2 ring-[#21b5ba]/30"
+            : "border-emerald-200/90 bg-emerald-50/60 hover:bg-emerald-50"
+        )}
+      >
+        <div className="flex xl:flex-col items-center gap-2">
+          <span className="p-1 rounded-lg bg-white border border-emerald-200 text-emerald-700">
+            <PanelRightOpen size={14} />
+          </span>
+          <span
+            className={cn(
+              "text-[11px] font-black px-2 py-0.5 rounded-full",
+              column.badgeClass
+            )}
+          >
+            {tasks.length}
+          </span>
+        </div>
+        <span className="text-xs xl:text-[11px] font-black uppercase tracking-widest text-emerald-900 xl:[writing-mode:vertical-rl] xl:rotate-180">
+          {column.title}
+        </span>
+        <span className="xl:hidden text-[11px] font-bold text-emerald-700">
+          Espandi
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -452,7 +791,7 @@ function DroppableColumn({
             </h3>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <span
             className={cn(
               "text-[11px] font-black px-2 py-0.5 rounded-full",
@@ -461,6 +800,16 @@ function DroppableColumn({
           >
             {tasks.length}
           </span>
+          {onToggleCollapse && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              className="p-1 rounded-lg hover:bg-white/80 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
+              title={`Comprimi colonna "${column.title}"`}
+            >
+              <PanelRightClose size={15} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onQuickAdd(column.id)}
@@ -473,7 +822,7 @@ function DroppableColumn({
       </div>
 
       {/* Cards list */}
-      <div className="flex-1 p-2.5 space-y-2.5 overflow-y-auto">
+      <div className={cn("flex-1 overflow-y-auto", compact ? "p-2 space-y-1.5" : "p-2.5 space-y-2.5")}>
         {tasks.length === 0 ? (
           <div className="h-28 rounded-xl border border-dashed border-slate-300/80 flex flex-col items-center justify-center text-center px-4 text-slate-400">
             <span className="text-xs font-semibold">Nessun task qui</span>
@@ -487,6 +836,8 @@ function DroppableColumn({
               todayISO={todayISO}
               nowHHMM={nowHHMM}
               onClick={() => onCardClick(task)}
+              onQuickReschedule={onQuickReschedule}
+              compact={compact}
             />
           ))
         )}
@@ -513,6 +864,7 @@ export default function WorkspaceBoard() {
   const searchParams = useSearchParams();
   const dateParam = searchParams?.get("date");
   const openTaskParam = searchParams?.get("task");
+  const filterParam = searchParams?.get("filter");
 
   useEffect(() => {
     const t = setInterval(() => setNowHHMM(getRomeCurrentHHMM()), 30_000);
@@ -524,6 +876,61 @@ export default function WorkspaceBoard() {
   const [selectedDate, setSelectedDate] = useState<string>(
     dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : todayISO
   );
+
+  // View density & layout mode (persisted per profile in localStorage)
+  const [viewMode, setViewMode] = useState<TaskViewMode>("cards");
+  const [doneCollapsed, setDoneCollapsed] = useState(false);
+  const [listCollapsedCols, setListCollapsedCols] = useState<Record<WorkspaceColumnId, boolean>>({
+    todo: false,
+    recall: false,
+    waiting: false,
+    done: true,
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !activeProfile?.key) return;
+    try {
+      const savedMode = window.localStorage.getItem(`gl_tasks_view_mode_${activeProfile.key}`);
+      if (savedMode === "cards" || savedMode === "compact" || savedMode === "list") {
+        setViewMode(savedMode);
+      } else {
+        setViewMode("cards");
+      }
+      const savedDone = window.localStorage.getItem(`gl_tasks_done_collapsed_${activeProfile.key}`);
+      setDoneCollapsed(savedDone === "1");
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeProfile?.key]);
+
+  const handleChangeViewMode = (mode: TaskViewMode) => {
+    setViewMode(mode);
+    if (typeof window !== "undefined" && activeProfile?.key) {
+      try {
+        window.localStorage.setItem(`gl_tasks_view_mode_${activeProfile.key}`, mode);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const toggleDoneCollapsed = () => {
+    setDoneCollapsed((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined" && activeProfile?.key) {
+        try {
+          window.localStorage.setItem(`gl_tasks_done_collapsed_${activeProfile.key}`, next ? "1" : "0");
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  };
+
+  const toggleListSection = (colId: WorkspaceColumnId) => {
+    setListCollapsedCols((prev) => ({ ...prev, [colId]: !prev[colId] }));
+  };
 
   // Browser desktop notification permission state
   const [notifPerm, setNotifPerm] = useState<"default" | "granted" | "denied" | "unsupported">("default");
@@ -569,14 +976,64 @@ export default function WorkspaceBoard() {
   const [syncing, setSyncing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Team counts for Roberto
+  // Team counts & full Team Health metrics for Roberto (Club Manager)
   const [teamCounts, setTeamCounts] = useState<Record<string, { open: number; total: number }>>({});
+  const [teamHealthMap, setTeamHealthMap] = useState<Record<string, TeamMemberHealth>>({});
+  const [loadingTeamHealth, setLoadingTeamHealth] = useState(false);
+  const [showTeamHealth, setShowTeamHealth] = useState(false);
 
   // Filters
   const [search, setSearch] = useState("");
   const [sourceFilter, setSourceFilter] = useState<
     "all" | "agenda" | "manual" | "missing_outcome" | "overdue" | "undated"
-  >("all");
+  >(() =>
+    filterParam === "missing_outcome" || filterParam === "overdue" || filterParam === "undated"
+      ? filterParam
+      : "all"
+  );
+
+  // Live linked Agenda entry for closing outcomes directly from the Task Detail Modal
+  const [linkedAgendaEntry, setLinkedAgendaEntry] = useState<any | null>(null);
+  const [loadingLinkedEntry, setLoadingLinkedEntry] = useState(false);
+  const [subscriptionTypes, setSubscriptionTypes] = useState<string[]>([]);
+
+  // Quick "Riprogramma in Agenda" drawer state for Assente / Da fare / Rinnovo cards
+  const [quickRescheduleOpen, setQuickRescheduleOpen] = useState(false);
+  const [quickRescheduleSource, setQuickRescheduleSource] = useState<any | null>(null);
+  const [quickRescheduleRinnovoId, setQuickRescheduleRinnovoId] = useState<string | null>(null);
+  const [quickRescheduleDraft, setQuickRescheduleDraft] = useState<any | null>(null);
+
+  // Direct Rinnovo outcome controls inside Task Detail Modal
+  const [rinnovoPositivePick, setRinnovoPositivePick] = useState<"RINNOVO" | "INTEGRAZIONE" | null>(
+    null
+  );
+  const [rinnovoSubChoice, setRinnovoSubChoice] = useState("");
+  const [rinnovoNewReplyDate, setRinnovoNewReplyDate] = useState("");
+  const [savingRinnovoAction, setSavingRinnovoAction] = useState(false);
+
+  // Subtle toast feedback (e.g., recurring task spawned / rescheduled)
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((curr) => (curr === msg ? null : curr)), 4500);
+  }, []);
+
+  useEffect(() => {
+    if (filterParam === "missing_outcome" || filterParam === "overdue" || filterParam === "undated") {
+      setSourceFilter(filterParam);
+    }
+  }, [filterParam]);
+
+  useEffect(() => {
+    fetch("/api/settings/tipo/list")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => {
+        if (Array.isArray(d?.items)) {
+          setSubscriptionTypes(d.items.map((t: any) => t.name).filter(Boolean));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Active Drag
   const [draggingTask, setDraggingTask] = useState<WorkspaceTask | null>(null);
@@ -598,6 +1055,7 @@ export default function WorkspaceBoard() {
     dueDate: todayISO,
     dueTime: "",
     priority: "normal" as WorkspacePriority,
+    recurrence: "none" as WorkspaceRecurrence,
     tag: "",
     personalNotes: "",
   });
@@ -636,8 +1094,8 @@ export default function WorkspaceBoard() {
   );
 
   const loadBoard = useCallback(
-    async (ownerKey: string, silent = false) => {
-      if (!ownerKey || !activeProfile) return;
+    async (ownerKey: string, silent = false): Promise<WorkspaceBoardData | null> => {
+      if (!ownerKey || !activeProfile) return null;
       if (silent) setSyncing(true);
       else setLoading(true);
       setError(null);
@@ -652,11 +1110,13 @@ export default function WorkspaceBoard() {
         const data = await res.json();
         if (!res.ok) {
           setError(data?.error || "Errore nel caricamento della bacheca.");
-          return;
+          return null;
         }
         setBoard(data.board);
+        return data.board as WorkspaceBoardData;
       } catch (err: any) {
         setError(err?.message || "Errore di connessione.");
+        return null;
       } finally {
         setLoading(false);
         setSyncing(false);
@@ -667,6 +1127,7 @@ export default function WorkspaceBoard() {
 
   const loadTeamSummary = useCallback(async () => {
     if (!isManager) return;
+    setLoadingTeamHealth(true);
     try {
       const res = await fetch("/api/workspace/board?summary=1", {
         headers: getWorkspaceHeaders(),
@@ -675,10 +1136,298 @@ export default function WorkspaceBoard() {
       if (!res.ok) return;
       const data = await res.json();
       if (data?.counts) setTeamCounts(data.counts);
+      if (data?.health) setTeamHealthMap(data.health);
     } catch {
       // non-fatal
+    } finally {
+      setLoadingTeamHealth(false);
     }
   }, [isManager, getWorkspaceHeaders]);
+
+  // Fetch live Agenda entry whenever an Agenda card modal is opened
+  const refreshLinkedAgendaEntry = useCallback(async (entryId: string | null | undefined) => {
+    if (!entryId) {
+      setLinkedAgendaEntry(null);
+      return;
+    }
+    setLoadingLinkedEntry(true);
+    try {
+      const { data } = await supabase
+        .from("entries")
+        .select("*, consulente:consulenti(*), tipo_abbonamento:tipi_abbonamento(*)")
+        .eq("id", entryId)
+        .maybeSingle();
+      setLinkedAgendaEntry(data || null);
+    } catch {
+      setLinkedAgendaEntry(null);
+    } finally {
+      setLoadingLinkedEntry(false);
+    }
+  }, []);
+
+  const handleAfterAgendaOutcome = useCallback(async () => {
+    const freshBoard = effectiveOwnerKey
+      ? await loadBoard(effectiveOwnerKey, true)
+      : null;
+    if (isManager) loadTeamSummary();
+
+    let toastText = "Esito salvato in Agenda e sincronizzato nella bacheca!";
+
+    if (editDraft?.sourceType === "agenda" && editDraft.sourceId) {
+      await refreshLinkedAgendaEntry(editDraft.sourceId);
+      const updatedTask = freshBoard?.tasks?.find((t) => t.id === editDraft.id) || null;
+      if (updatedTask) {
+        const prevCol = editDraft.columnId;
+        if (updatedTask.columnId !== prevCol) {
+          const colTitle =
+            WORKSPACE_COLUMNS.find((c) => c.id === updatedTask.columnId)?.title ||
+            updatedTask.columnId;
+          toastText = `Esito "${updatedTask.agendaOutcome || "aggiornato"}" salvato — spostato in "${colTitle}"!`;
+          // Close modal automatically once the card moved to its new column so stale draft can never overwrite it
+          setSelectedTask(null);
+          setEditDraft(null);
+          setLinkedAgendaEntry(null);
+        } else {
+          // Sync modal draft with fresh server state (never keep stale columnId/agendaOutcome!)
+          setSelectedTask(updatedTask);
+          setEditDraft({
+            ...updatedTask,
+            checklist: (updatedTask.checklist || []).map((c) => ({ ...c })),
+          });
+        }
+      }
+    }
+
+    window.dispatchEvent(new CustomEvent("gl-workspace-updated", { detail: { source: "board" } }));
+    showToast(toastText);
+  }, [
+    effectiveOwnerKey,
+    loadBoard,
+    isManager,
+    loadTeamSummary,
+    editDraft?.id,
+    editDraft?.columnId,
+    editDraft?.sourceType,
+    editDraft?.sourceId,
+    refreshLinkedAgendaEntry,
+    showToast,
+  ]);
+
+  const {
+    salePopup,
+    setSalePopup,
+    reschedulePopup,
+    setReschedulePopup,
+    verifyPopup,
+    setVerifyPopup,
+    absentPopup,
+    setAbsentPopup,
+    rescheduleDrawerOpen,
+    setRescheduleDrawerOpen,
+    rescheduleEntryData,
+    handleOutcomeClick,
+    confirmVerify,
+    confirmSale,
+    confirmMiss,
+    confirmAbsent,
+    onRescheduleSaved,
+  } = useOutcomeManager(handleAfterAgendaOutcome);
+
+  const handleToggleTelefonicoContattato = async () => {
+    if (!linkedAgendaEntry) return;
+    const nextVal = !linkedAgendaEntry.contattato;
+    setLinkedAgendaEntry({ ...linkedAgendaEntry, contattato: nextVal });
+    await supabase.from("entries").update({ contattato: nextVal }).eq("id", linkedAgendaEntry.id);
+    await handleAfterAgendaOutcome();
+  };
+
+  // Quick "Riprogramma in Agenda" from an Agenda (Assente / Da fare) OR Rinnovo card
+  const handleQuickReschedule = useCallback(
+    async (task: WorkspaceTask) => {
+      if (task.sourceType === "rinnovo" && task.sourceId) {
+        const { data: rin } = await supabase
+          .from("rinnovi_items")
+          .select("*, client:clients(id, nome, cognome, telefono)")
+          .eq("id", task.sourceId)
+          .maybeSingle();
+        if (!rin) {
+          alert("Rinnovo non trovato nel database.");
+          return;
+        }
+        const cl = Array.isArray(rin.client) ? rin.client[0] : rin.client;
+        setQuickRescheduleSource(null);
+        setQuickRescheduleRinnovoId(String(rin.id));
+        setQuickRescheduleDraft({
+          id: "new",
+          section: "APPUNTAMENTI RINNOVI E INTEGRAZIONI",
+          lockSectionChange: true,
+          nome: cl?.nome || "",
+          cognome: cl?.cognome || "",
+          telefono: cl?.telefono || task.phone || "",
+          client_id: rin.client_id || null,
+          consulente_id: viewedProfile?.consulenteId || "",
+          entry_date: todayISO,
+          entry_time: "",
+          mese_riferimento: rin.mese_riferimento || "",
+          rinnovo_item_id: rin.id,
+          note: `RINNOVO ${rin.mese_riferimento || ""} - Riprogrammato dai Task`,
+        });
+        setQuickRescheduleOpen(true);
+        return;
+      }
+
+      if (task.sourceType !== "agenda" || !task.sourceId) return;
+      const { data: entry } = await supabase
+        .from("entries")
+        .select("*")
+        .eq("id", task.sourceId)
+        .maybeSingle();
+      if (!entry) {
+        alert("Appuntamento originale non trovato in Agenda.");
+        return;
+      }
+
+      const entrySec = String(entry.section || "").toUpperCase();
+      const isRinnovi =
+        entrySec === "APPUNTAMENTI RINNOVI E INTEGRAZIONI" ||
+        entrySec.includes("RINNOV") ||
+        entrySec.includes("INTEGRAZION");
+      const targetSection = isRinnovi
+        ? "APPUNTAMENTI RINNOVI E INTEGRAZIONI"
+        : "MISS CON APPUNTAMENTO";
+
+      setQuickRescheduleRinnovoId(null);
+      setQuickRescheduleSource(entry);
+      setQuickRescheduleDraft({
+        ...entry,
+        id: "new",
+        section: targetSection,
+        lockSectionChange: isRinnovi,
+        miss: false,
+        venduto: false,
+        presentato: false,
+        negativo: false,
+        assente: false,
+        comeback: false,
+        contattato: false,
+        entry_time: "",
+        whatsapp_sent: false,
+        note: `Riprogrammato il ${new Date().toLocaleDateString("it-IT")}.${
+          entry.note ? ` Note prec: ${entry.note}` : ""
+        }`,
+      });
+      setQuickRescheduleOpen(true);
+    },
+    [todayISO, viewedProfile?.consulenteId]
+  );
+
+  const handleQuickRescheduleSaved = async (savedEntry?: any) => {
+    if (quickRescheduleRinnovoId) {
+      await fetch(`/api/rinnovi/${encodeURIComponent(quickRescheduleRinnovoId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contattato: true,
+          preso_appuntamento: true,
+          consulenza_fatta: false,
+          esito: null,
+          data_risposta: null,
+          data_consulenza: savedEntry?.entry_date || todayISO,
+          ...(savedEntry?.id ? { entry_id: savedEntry.id } : {}),
+        }),
+      });
+    } else if (quickRescheduleSource?.id) {
+      await supabase
+        .from("entries")
+        .update({
+          miss: true,
+          assente: false,
+          presentato: false,
+          venduto: false,
+          negativo: false,
+        })
+        .eq("id", quickRescheduleSource.id);
+
+      if (quickRescheduleSource.client_id && isRenewalSection(quickRescheduleSource.section)) {
+        const { data: linkedRin } = await supabase
+          .from("rinnovi_items")
+          .select("id")
+          .eq("entry_id", quickRescheduleSource.id)
+          .maybeSingle();
+        if (linkedRin) {
+          await supabase
+            .from("rinnovi_items")
+            .update({ consulenza_fatta: false, esito: null })
+            .eq("id", linkedRin.id);
+        }
+      }
+    }
+    setQuickRescheduleOpen(false);
+    setQuickRescheduleSource(null);
+    setQuickRescheduleRinnovoId(null);
+    setQuickRescheduleDraft(null);
+    setSelectedTask(null);
+    setEditDraft(null);
+    setLinkedAgendaEntry(null);
+    if (effectiveOwnerKey) await loadBoard(effectiveOwnerKey, true);
+    if (isManager) loadTeamSummary();
+    window.dispatchEvent(new CustomEvent("gl-workspace-updated", { detail: { source: "board" } }));
+    showToast(
+      quickRescheduleRinnovoId
+        ? "Nuovo appuntamento Rinnovo fissato in Agenda!"
+        : "Riprogrammato in Agenda! Il vecchio appuntamento è stato chiuso come Miss."
+    );
+  };
+
+  const handleDirectRinnovoOutcome = async (
+    esito: "RINNOVO" | "INTEGRAZIONE" | "NEGATIVO" | "IN ATTESA",
+    extra?: { nuovoAbb?: string; dataRisposta?: string }
+  ) => {
+    if (!editDraft || editDraft.sourceType !== "rinnovo" || !editDraft.sourceId) return;
+    setSavingRinnovoAction(true);
+    try {
+      const payload: Record<string, any> = {
+        contattato: true,
+        preso_appuntamento: true,
+        consulenza_fatta: true,
+        esito,
+      };
+      if (esito === "RINNOVO" || esito === "INTEGRAZIONE") {
+        payload.nuovo_abbonamento_name = extra?.nuovoAbb || null;
+        payload.data_risposta = null;
+      } else if (esito === "NEGATIVO") {
+        payload.data_risposta = null;
+      } else if (esito === "IN ATTESA") {
+        payload.data_risposta = extra?.dataRisposta || null;
+      }
+
+      const res = await fetch(`/api/rinnovi/${encodeURIComponent(editDraft.sourceId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        alert("Errore nel salvataggio dell'esito Rinnovo.");
+        return;
+      }
+
+      setRinnovoPositivePick(null);
+      setRinnovoSubChoice("");
+      setRinnovoNewReplyDate("");
+      setSelectedTask(null);
+      setEditDraft(null);
+      if (effectiveOwnerKey) await loadBoard(effectiveOwnerKey, true);
+      if (isManager) loadTeamSummary();
+      window.dispatchEvent(new CustomEvent("gl-workspace-updated", { detail: { source: "board" } }));
+      showToast(
+        esito === "IN ATTESA"
+          ? `Nuova data risposta salvata (${formatShortDateIT(extra?.dataRisposta)}) — spostato in In attesa risposta!`
+          : `Esito "${esito}" salvato in Rinnovi — spostato in Completati!`
+      );
+    } finally {
+      setSavingRinnovoAction(false);
+    }
+  };
 
   useEffect(() => {
     if (effectiveOwnerKey) {
@@ -771,7 +1520,7 @@ export default function WorkspaceBoard() {
           if (viewScope === "day") {
             if (selectedDate === todayISO) {
               // On TODAY: show today's cards + carry forward ALL open pending items from past days
-              // (so dragging between Da fare / Da richiamare / In attesa never makes a card disappear!)
+              // (future-dated items stay on their future day, matching Dashboard summary 1-to-1!)
               const isTodayCard = t.dueDate === todayISO;
               const isCarryForwardPending = Boolean(
                 t.dueDate && t.dueDate < todayISO && t.columnId !== "done"
@@ -867,6 +1616,13 @@ export default function WorkspaceBoard() {
       const data = await res.json();
       if (res.ok && data?.board) {
         setBoard(data.board);
+        if (data?.spawnedTask?.dueDate) {
+          showToast(
+            `Task ricorrente completato! Prossima occorrenza creata per il ${formatShortDateIT(
+              data.spawnedTask.dueDate
+            )}.`
+          );
+        }
         if (isManager) loadTeamSummary();
         window.dispatchEvent(new CustomEvent("gl-workspace-updated", { detail: { source: "board" } }));
       } else {
@@ -884,9 +1640,20 @@ export default function WorkspaceBoard() {
       checklist: (task.checklist || []).map((c) => ({ ...c })),
     });
     setNewCheckItem("");
+    setRinnovoPositivePick(null);
+    setRinnovoSubChoice("");
+    setRinnovoNewReplyDate("");
+    if (task.sourceType === "agenda" && task.sourceId) {
+      refreshLinkedAgendaEntry(task.sourceId);
+    } else {
+      setLinkedAgendaEntry(null);
+    }
   };
 
-  const saveTaskDraft = async (overrideDraft?: WorkspaceTask) => {
+  const saveTaskDraft = async (
+    overrideDraft?: WorkspaceTask,
+    options: { closeAfter?: boolean } = {}
+  ) => {
     const draft = overrideDraft || editDraft;
     if (!draft || !board) return;
     setSavingTask(true);
@@ -908,8 +1675,12 @@ export default function WorkspaceBoard() {
             phone: draft.phone,
             dueDate: draft.dueDate,
             dueTime: draft.dueTime,
+            reminderDate: draft.reminderDate ?? null,
+            reminderTime: draft.reminderTime ?? null,
             personalNotes: draft.personalNotes,
             priority: draft.priority,
+            contactAttempts: draft.contactAttempts ?? 0,
+            recurrence: draft.recurrence || "none",
             tag: draft.tag,
             checklist: draft.checklist,
           },
@@ -918,15 +1689,82 @@ export default function WorkspaceBoard() {
       const data = await res.json();
       if (res.ok && data?.board) {
         setBoard(data.board);
-        const refreshed = data.board.tasks.find((t: WorkspaceTask) => t.id === draft.id) || null;
-        setSelectedTask(refreshed);
-        setEditDraft(refreshed ? { ...refreshed, checklist: [...(refreshed.checklist || [])] } : null);
+        if (data?.spawnedTask?.dueDate) {
+          showToast(
+            `Task ricorrente completato! Prossima occorrenza creata per il ${formatShortDateIT(
+              data.spawnedTask.dueDate
+            )}.`
+          );
+        }
+        if (options.closeAfter) {
+          setSelectedTask(null);
+          setEditDraft(null);
+          setLinkedAgendaEntry(null);
+        } else {
+          const refreshed = data.board.tasks.find((t: WorkspaceTask) => t.id === draft.id) || null;
+          setSelectedTask(refreshed);
+          setEditDraft(refreshed ? { ...refreshed, checklist: [...(refreshed.checklist || [])] } : null);
+        }
         if (isManager) loadTeamSummary();
         window.dispatchEvent(new CustomEvent("gl-workspace-updated", { detail: { source: "board" } }));
       }
     } finally {
       setSavingTask(false);
     }
+  };
+
+  const handleLogContactAttempt = async (label: string) => {
+    if (!editDraft) return;
+    const now = new Date();
+    const stamp = new Intl.DateTimeFormat("it-IT", {
+      timeZone: "Europe/Rome",
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(now);
+    const line = `${stamp} — ${label}`;
+    const prevNotes = (editDraft.personalNotes || "").trim();
+    const nextNotes = prevNotes ? `${line}\n${prevNotes}` : line;
+    const nextDraft: WorkspaceTask = {
+      ...editDraft,
+      personalNotes: nextNotes,
+      contactAttempts: (editDraft.contactAttempts || 0) + 1,
+    };
+    setEditDraft(nextDraft);
+    await saveTaskDraft(nextDraft);
+  };
+
+  const handleSetCustomReminder = async (dateISO: string | null, timeHHMM: string | null) => {
+    if (!editDraft) return;
+    const nextDraft: WorkspaceTask = {
+      ...editDraft,
+      reminderDate: dateISO,
+      reminderTime: timeHHMM,
+    };
+    setEditDraft(nextDraft);
+    await saveTaskDraft(nextDraft);
+  };
+
+  const handleUpdateContactAttemptLine = async (lineIndex: number, newLine: string | null) => {
+    if (!editDraft) return;
+    const lines = (editDraft.personalNotes || "").split("\n");
+    if (lineIndex < 0 || lineIndex >= lines.length) return;
+    let nextAttempts = editDraft.contactAttempts || 0;
+    if (newLine === null) {
+      lines.splice(lineIndex, 1);
+      nextAttempts = Math.max(0, nextAttempts - 1);
+    } else {
+      lines[lineIndex] = newLine;
+    }
+    const nextDraft: WorkspaceTask = {
+      ...editDraft,
+      personalNotes: lines.join("\n").trim(),
+      contactAttempts: nextAttempts,
+    };
+    setEditDraft(nextDraft);
+    await saveTaskDraft(nextDraft);
   };
 
   const deleteTask = async (task: WorkspaceTask) => {
@@ -973,6 +1811,7 @@ export default function WorkspaceBoard() {
       dueDate: viewScope === "day" ? selectedDate : todayISO,
       dueTime: "",
       priority: "normal",
+      recurrence: "none",
       tag: "",
       personalNotes: "",
     });
@@ -1003,6 +1842,7 @@ export default function WorkspaceBoard() {
           dueDate: createForm.dueDate || null,
           dueTime: createForm.dueTime || null,
           priority: createForm.priority,
+          recurrence: createForm.recurrence,
           tag: createForm.tag.trim() || null,
           personalNotes: createForm.personalNotes.trim(),
           assignedBy: isDelegation ? activeProfile.name : null,
@@ -1281,21 +2121,49 @@ export default function WorkspaceBoard() {
             </div>
           </div>
 
-          {/* Club Manager Team Switcher (VISIBLE ONLY TO ROBERTO) */}
+          {/* Club Manager Team Switcher + Salute Team Button (VISIBLE ONLY TO ROBERTO) */}
           {isManager && (
             <div className="pt-2 border-t border-slate-100 flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-600 flex items-center gap-1 mr-1">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-900 flex items-center gap-1 mr-1">
                 <ShieldCheck size={13} /> Bacheche Team:
               </span>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTeamHealth((v) => !v);
+                  loadTeamSummary();
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-extrabold border transition-all cursor-pointer",
+                  showTeamHealth
+                    ? "bg-blue-900 text-white border-blue-900 shadow-sm"
+                    : "bg-blue-50 text-blue-900 border-blue-200 hover:bg-blue-100"
+                )}
+              >
+                <Activity size={13} />
+                <span>Salute Team</span>
+                {Object.values(teamHealthMap).reduce((s, h) => s + (h.missingOutcome || 0), 0) >
+                  0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-rose-600 text-white">
+                    {Object.values(teamHealthMap).reduce((s, h) => s + (h.missingOutcome || 0), 0)}
+                  </span>
+                )}
+              </button>
+
               {profiles.map((p) => {
-                const isSelected = effectiveOwnerKey === p.key;
+                const isSelected = !showTeamHealth && effectiveOwnerKey === p.key;
                 const st = PROFILE_ACCENT_STYLES[p.accent];
                 const cnt = teamCounts[p.key];
+                const h = teamHealthMap[p.key];
                 return (
                   <button
                     key={p.key}
                     type="button"
-                    onClick={() => setViewedOwnerKey(p.key)}
+                    onClick={() => {
+                      setShowTeamHealth(false);
+                      setViewedOwnerKey(p.key);
+                    }}
                     className={cn(
                       "inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer",
                       isSelected
@@ -1312,7 +2180,11 @@ export default function WorkspaceBoard() {
                       {p.initials}
                     </span>
                     <span>{p.name}</span>
-                    {cnt && (
+                    {h && h.missingOutcome > 0 ? (
+                      <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-rose-600 text-white">
+                        {h.missingOutcome}!
+                      </span>
+                    ) : cnt ? (
                       <span
                         className={cn(
                           "px-1.5 py-0.2 rounded-full text-[10px] font-black",
@@ -1325,18 +2197,18 @@ export default function WorkspaceBoard() {
                       >
                         {cnt.open}
                       </span>
-                    )}
+                    ) : null}
                   </button>
                 );
               })}
             </div>
           )}
 
-          {/* Agenda-style Per-Day Navigator + Scope Switch + Search & Filters */}
-          <div className="pt-2 border-t border-slate-100 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-            {/* Left: Day Navigator + Giorno / Tutti toggle */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+          {/* Row 1: Per-Day Navigator + Scope Switch (left) & Search (right) */}
+          <div className="pt-2 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            {/* Left: Giorno / Tutti toggle + Day Navigator */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -1350,7 +2222,7 @@ export default function WorkspaceBoard() {
                     }
                   }}
                   className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer",
+                    "px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap",
                     viewScope === "day" &&
                       sourceFilter !== "overdue" &&
                       sourceFilter !== "undated" &&
@@ -1374,7 +2246,7 @@ export default function WorkspaceBoard() {
                     }
                   }}
                   className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer",
+                    "px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap",
                     viewScope === "all" &&
                       sourceFilter !== "overdue" &&
                       sourceFilter !== "undated" &&
@@ -1388,7 +2260,7 @@ export default function WorkspaceBoard() {
               </div>
 
               {/* Date Picker Navigation (same feel as Agenda!) */}
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => shiftSelectedDate(-1)}
@@ -1458,22 +2330,65 @@ export default function WorkspaceBoard() {
               </div>
             </div>
 
-            {/* Right: Search & Quick Filters */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-              <div className="relative w-full sm:w-64">
-                <Search
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cerca cliente, appunti o tag..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-[#21b5ba] outline-none text-xs font-semibold"
-                />
-              </div>
+            {/* Right: Search */}
+            <div className="relative w-full lg:w-72">
+              <Search
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cerca cliente, appunti o tag..."
+                className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-[#21b5ba] outline-none text-xs font-semibold"
+              />
+            </div>
+          </div>
 
-              <div className="flex items-center gap-1.5 flex-wrap">
+          {/* Row 2: Dedicated row for View Mode Switcher (Schede / Compatta / Lista) + Quick Filters */}
+          <div className="pt-2 border-t border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+            {/* Left: Smart View Mode Switcher */}
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Vista:
+              </span>
+              <div
+                className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 shrink-0"
+                role="group"
+                aria-label="Modalità visualizzazione task"
+              >
+                {(
+                  [
+                    { id: "cards", label: "Schede", icon: LayoutGrid },
+                    { id: "compact", label: "Compatta", icon: Rows3 },
+                    { id: "list", label: "Lista", icon: List },
+                  ] as const
+                ).map((m) => {
+                  const Icon = m.icon;
+                  const active = viewMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleChangeViewMode(m.id)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap",
+                        active
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : "text-slate-500 hover:text-slate-800"
+                      )}
+                      title={`Vista ${m.label}`}
+                    >
+                      <Icon size={13} />
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right: Quick Filters */}
+            <div className="flex items-center gap-1.5 flex-wrap">
                 {missingOutcomeCount > 0 && (
                   <button
                     type="button"
@@ -1532,7 +2447,6 @@ export default function WorkspaceBoard() {
                     {f.label}
                   </button>
                 ))}
-              </div>
             </div>
           </div>
         </div>
@@ -1540,6 +2454,22 @@ export default function WorkspaceBoard() {
 
       {/* Main Board Area */}
       <div className="flex-1 max-w-[1800px] w-full mx-auto px-4 md:px-7 pt-5">
+        {toastMsg && (
+          <div className="mb-4 p-3.5 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold shadow-md flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <Check size={16} />
+              {toastMsg}
+            </span>
+            <button
+              type="button"
+              onClick={() => setToastMsg(null)}
+              className="p-1 rounded-lg hover:bg-white/20 cursor-pointer"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="mb-4 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-bold flex items-center gap-2">
             <AlertCircle size={18} />
@@ -1547,12 +2477,286 @@ export default function WorkspaceBoard() {
           </div>
         )}
 
-        {loading && !board ? (
+        {isManager && showTeamHealth ? (
+          <TeamHealthPanel
+            profiles={profiles}
+            healthMap={teamHealthMap}
+            loading={loadingTeamHealth}
+            onRefresh={loadTeamSummary}
+            onSelectProfile={(key) => {
+              setShowTeamHealth(false);
+              setViewedOwnerKey(key);
+            }}
+          />
+        ) : loading && !board ? (
           <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-400">
             <Loader2 className="w-8 h-8 animate-spin text-[#21b5ba]" />
             <span className="text-xs font-bold uppercase tracking-wider">
               Sincronizzazione bacheca e Agenda...
             </span>
+          </div>
+        ) : viewMode === "list" ? (
+          <div className="space-y-3">
+            {WORKSPACE_COLUMNS.map((col) => {
+              const colTasks = tasksByColumn[col.id];
+              const isCollapsed = listCollapsedCols[col.id];
+              const colMissingCount = colTasks.filter((t) =>
+                isTaskMissingOutcome(t, todayISO, nowHHMM)
+              ).length;
+
+              return (
+                <div
+                  key={col.id}
+                  className="rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden"
+                >
+                  {/* Accordion Section Header */}
+                  <div
+                    onClick={() => toggleListSection(col.id)}
+                    className={cn(
+                      "px-4 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none border-b transition-colors",
+                      col.headerBgClass,
+                      isCollapsed && "border-b-transparent"
+                    )}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ChevronDown
+                        size={16}
+                        className={cn(
+                          "text-slate-500 transition-transform shrink-0",
+                          isCollapsed && "-rotate-90"
+                        )}
+                      />
+                      <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", col.dotClass)} />
+                      <h3 className="text-xs font-black text-slate-800 uppercase tracking-wide truncate">
+                        {col.title}
+                      </h3>
+                      <span
+                        className={cn(
+                          "text-[11px] font-black px-2 py-0.5 rounded-full",
+                          col.badgeClass
+                        )}
+                      >
+                        {colTasks.length}
+                      </span>
+                      {colMissingCount > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-600 text-white">
+                          <AlertCircle size={11} />
+                          {colMissingCount} da chiudere
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      className="flex items-center gap-1.5 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openCreateModal(col.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-slate-200/80 text-[11px] font-bold text-slate-700 hover:text-slate-900 cursor-pointer"
+                        title={`Aggiungi task in "${col.title}"`}
+                      >
+                        <Plus size={13} /> Nuovo
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Accordion Rows */}
+                  {!isCollapsed && (
+                    colTasks.length === 0 ? (
+                      <div className="px-4 py-5 text-center text-xs font-semibold text-slate-400">
+                        Nessun task in &ldquo;{col.title}&rdquo;.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {colTasks.map((task) => {
+                          const isDone = task.columnId === "done";
+                          const missingOutcome = isTaskMissingOutcome(task, todayISO, nowHHMM);
+                          const isOverdue = Boolean(!isDone && task.dueDate && task.dueDate < todayISO);
+                          const isToday = Boolean(task.dueDate && task.dueDate === todayISO);
+                          const tel = task.phone ? cleanPhone(task.phone) : "";
+                          const checklistTotal = task.checklist?.length || 0;
+                          const checklistDone = task.checklist?.filter((c) => c.done).length || 0;
+
+                          return (
+                            <div
+                              key={task.id}
+                              onClick={() => openTaskModal(task)}
+                              className={cn(
+                                "px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 cursor-pointer transition-colors",
+                                missingOutcome
+                                  ? "bg-rose-50 hover:bg-rose-100/70 border-l-4 border-l-rose-600"
+                                  : isOverdue
+                                    ? "bg-white hover:bg-amber-50/40 border-l-4 border-l-amber-400"
+                                    : task.sourceType === "rinnovo" && !isDone
+                                      ? "bg-white hover:bg-violet-50/40 border-l-4 border-l-violet-500"
+                                      : "bg-white hover:bg-slate-50/80 border-l-4 border-l-transparent",
+                                isDone && "opacity-75"
+                              )}
+                            >
+                              {/* Left: Time + Title + Badges */}
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1 flex-wrap sm:flex-nowrap">
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center gap-1 text-[11px] font-black px-2 py-0.5 rounded-lg shrink-0 tabular-nums",
+                                    missingOutcome
+                                      ? "bg-rose-600 text-white"
+                                      : isOverdue
+                                        ? "bg-rose-100 text-rose-700"
+                                        : isToday
+                                          ? "bg-[#21b5ba]/15 text-[#147d81]"
+                                          : "bg-slate-100 text-slate-600"
+                                  )}
+                                >
+                                  <Clock size={11} />
+                                  {task.dueDate
+                                    ? isToday
+                                      ? task.dueTime || "Oggi"
+                                      : `${formatShortDateIT(task.dueDate)}${task.dueTime ? ` • ${task.dueTime}` : ""}`
+                                    : "Senza data"}
+                                </span>
+
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className={cn(
+                                        "font-extrabold text-sm text-slate-900 truncate",
+                                        isDone && "line-through text-slate-500"
+                                      )}
+                                    >
+                                      {task.title}
+                                    </span>
+                                    {task.sourceType === "manual" &&
+                                      task.clientName &&
+                                      task.clientName.toLowerCase() !== task.title.toLowerCase() && (
+                                        <span className="text-xs font-semibold text-slate-500 truncate hidden md:inline">
+                                          · {task.clientName}
+                                        </span>
+                                      )}
+                                  </div>
+                                  {(task.personalNotes?.trim() || task.agendaNote?.trim()) && (
+                                    <p className="text-[11px] text-slate-500 truncate max-w-xl">
+                                      {task.personalNotes?.trim() || task.agendaNote?.trim()}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                                  {missingOutcome ? (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-rose-600 text-white">
+                                      <AlertCircle size={10} />
+                                      {task.sourceType === "rinnovo"
+                                        ? "Risposta scaduta"
+                                        : "Esito mancante"}
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className={cn(
+                                        "text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md border",
+                                        task.sourceType === "rinnovo"
+                                          ? "bg-violet-50 text-violet-800 border-violet-200"
+                                          : task.sourceType === "agenda" && task.agendaSection
+                                            ? SECTION_BADGE_COLORS[task.agendaSection] ||
+                                              "bg-cyan-50 text-cyan-700 border-cyan-200"
+                                            : "bg-slate-100 text-slate-600 border-slate-200"
+                                      )}
+                                    >
+                                      {getCompactSourceLabel(task)}
+                                    </span>
+                                  )}
+
+                                  {task.agendaOutcome && !missingOutcome && (
+                                    <span
+                                      className={cn(
+                                        "text-[10px] font-bold px-2 py-0.5 rounded-md border",
+                                        task.agendaOutcome === "Assente"
+                                          ? "bg-amber-100 text-amber-900 border-amber-300"
+                                          : task.agendaOutcome === "Rinnovo In Attesa"
+                                            ? "bg-violet-50 text-violet-800 border-violet-200"
+                                            : task.agendaOutcome.includes("Miss")
+                                              ? "bg-orange-50 text-orange-700 border-orange-200"
+                                              : task.agendaOutcome === "Negativo"
+                                                ? "bg-rose-50 text-rose-700 border-rose-200"
+                                                : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                      )}
+                                    >
+                                      {task.agendaOutcome}
+                                    </span>
+                                  )}
+
+                                  {(task.contactAttempts || 0) > 0 && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                                      <PhoneCall size={10} /> {task.contactAttempts}
+                                    </span>
+                                  )}
+
+                                  {task.reminderDate && task.reminderTime && !isDone && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-200">
+                                      <AlarmClock size={10} />
+                                      {task.reminderDate === todayISO
+                                        ? task.reminderTime
+                                        : `${task.reminderDate.slice(8, 10)}/${task.reminderDate.slice(5, 7)} ${task.reminderTime}`}
+                                    </span>
+                                  )}
+
+                                  {checklistTotal > 0 && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                                      <CheckSquare size={10} /> {checklistDone}/{checklistTotal}
+                                    </span>
+                                  )}
+
+                                  {task.recurrence && task.recurrence !== "none" && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-cyan-50 text-cyan-800 border border-cyan-200">
+                                      <Repeat size={10} /> {RECURRENCE_LABELS[task.recurrence]}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Right: Quick inline actions */}
+                              <div
+                                className="flex items-center gap-1.5 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {task.sourceType === "agenda" && task.columnId === "recall" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickReschedule(task)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-extrabold cursor-pointer"
+                                  >
+                                    <CalendarClock size={12} /> Riprogramma
+                                  </button>
+                                )}
+                                {tel && (
+                                  <>
+                                    <a
+                                      href={`tel:${tel}`}
+                                      className="p-1.5 rounded-lg bg-slate-50 hover:bg-sky-50 text-slate-500 hover:text-sky-600 border border-slate-200/80"
+                                      title={`Chiama ${task.phone}`}
+                                    >
+                                      <Phone size={12} />
+                                    </a>
+                                    <a
+                                      href={`https://wa.me/${tel.startsWith("39") ? tel : `39${tel}`}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 border border-emerald-200/80"
+                                      title={`WhatsApp ${task.phone}`}
+                                    >
+                                      <MessageCircle size={12} />
+                                    </a>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )
+                  )}
+                </div>
+              );
+            })}
           </div>
         ) : (
           <DndContext
@@ -1561,7 +2765,14 @@ export default function WorkspaceBoard() {
             onDragStart={handleDragStart}
             onDragEnd={handleDragEnd}
           >
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
+            <div
+              className={cn(
+                "grid grid-cols-1 md:grid-cols-2 gap-4 items-start",
+                doneCollapsed
+                  ? "xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_56px]"
+                  : "xl:grid-cols-4"
+              )}
+            >
               {WORKSPACE_COLUMNS.map((col) => (
                 <DroppableColumn
                   key={col.id}
@@ -1571,6 +2782,10 @@ export default function WorkspaceBoard() {
                   nowHHMM={nowHHMM}
                   onCardClick={openTaskModal}
                   onQuickAdd={openCreateModal}
+                  onQuickReschedule={handleQuickReschedule}
+                  compact={viewMode === "compact"}
+                  collapsed={col.id === "done" && doneCollapsed}
+                  onToggleCollapse={col.id === "done" ? toggleDoneCollapsed : undefined}
                 />
               ))}
             </div>
@@ -1582,6 +2797,7 @@ export default function WorkspaceBoard() {
                     task={draggingTask}
                     todayISO={todayISO}
                     nowHHMM={nowHHMM}
+                    compact={viewMode === "compact"}
                     isOverlay
                   />
                 </div>
@@ -1743,7 +2959,248 @@ export default function WorkspaceBoard() {
                       {editDraft.agendaNote}
                     </div>
                   )}
+
+                  {/* Direct Agenda Outcomes inside Task Modal (syncs immediately with Agenda!) */}
+                  <div className="pt-2.5 border-t border-cyan-200/70 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-cyan-900">
+                        Registra Esito Agenda in 1 clic
+                      </span>
+                      {(editDraft.columnId === "recall" || editDraft.columnId === "todo") && (
+                        <button
+                          type="button"
+                          onClick={() => handleQuickReschedule(editDraft)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold shadow-xs cursor-pointer"
+                        >
+                          <CalendarClock size={13} /> Riprogramma in Agenda
+                        </button>
+                      )}
+                    </div>
+
+                    {loadingLinkedEntry ? (
+                      <div className="flex items-center gap-2 text-xs text-cyan-700 py-1">
+                        <Loader2 size={14} className="animate-spin" /> Caricamento esiti Agenda...
+                      </div>
+                    ) : linkedAgendaEntry ? (
+                      linkedAgendaEntry.section === "APPUNTAMENTI TELEFONICI" ? (
+                        <button
+                          type="button"
+                          onClick={handleToggleTelefonicoContattato}
+                          className={cn(
+                            "inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer",
+                            linkedAgendaEntry.contattato
+                              ? "bg-emerald-600 text-white border-emerald-700 shadow-sm"
+                              : "bg-white text-slate-700 border-slate-200 hover:border-emerald-400 hover:text-emerald-700"
+                          )}
+                        >
+                          <Phone size={14} />
+                          {linkedAgendaEntry.contattato
+                            ? "Contattato (clicca per annullare)"
+                            : "Segna come Contattato"}
+                        </button>
+                      ) : (
+                        <div className="bg-white/90 rounded-2xl p-2.5 border border-cyan-100 flex justify-center">
+                          <OutcomeButtons
+                            entry={linkedAgendaEntry}
+                            onOutcomeClick={handleOutcomeClick}
+                            size="sm"
+                            showLabels={true}
+                            section={linkedAgendaEntry.section}
+                          />
+                        </div>
+                      )
+                    ) : (
+                      <p className="text-[11px] text-slate-500 italic">
+                        Appuntamento non più presente in Agenda.
+                      </p>
+                    )}
+                  </div>
                 </div>
+              )}
+
+              {/* Linked Rinnovo Info Card */}
+              {editDraft.sourceType === "rinnovo" && (
+                <div className="p-4 rounded-2xl bg-violet-50/70 border border-violet-200/80 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-black text-violet-900 flex items-center gap-1.5">
+                      <RefreshCw size={14} className="text-violet-700" />
+                      Rinnovo in Attesa — Risposta prevista: {formatShortDateIT(editDraft.dueDate)}
+                    </span>
+                    <Link
+                      href={`/rinnovi${
+                        editDraft.rinnovoMonth
+                          ? `?mese=${encodeURIComponent(editDraft.rinnovoMonth)}`
+                          : ""
+                      }`}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-violet-700 hover:text-violet-900 underline"
+                    >
+                      Apri in Rinnovi <ExternalLink size={12} />
+                    </Link>
+                  </div>
+
+                  {editDraft.phone && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-mono font-bold text-slate-700 bg-white px-2.5 py-1 rounded-lg border border-violet-200/70">
+                        {editDraft.phone}
+                      </span>
+                      <a
+                        href={`tel:${cleanPhone(editDraft.phone)}`}
+                        className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 hover:text-sky-700"
+                      >
+                        <Phone size={12} /> Chiama
+                      </a>
+                      <a
+                        href={`https://wa.me/${
+                          cleanPhone(editDraft.phone).startsWith("39")
+                            ? cleanPhone(editDraft.phone)
+                            : `39${cleanPhone(editDraft.phone)}`
+                        }`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                      >
+                        <MessageCircle size={12} /> WhatsApp
+                      </a>
+                    </div>
+                  )}
+
+                  {editDraft.agendaNote && (
+                    <div className="text-xs text-slate-700 bg-white/80 rounded-xl p-2.5 border border-violet-100">
+                      <span className="font-bold text-slate-500 uppercase text-[10px] block mb-0.5">
+                        Dettagli Rinnovo
+                      </span>
+                      {editDraft.agendaNote}
+                    </div>
+                  )}
+
+                  {/* Direct Rinnovo outcome + reschedule actions right inside the Task modal */}
+                  <div className="pt-2.5 border-t border-violet-200/80 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-violet-900">
+                        Chiudi Esito Rinnovo o Riprogramma
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickReschedule(editDraft)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold shadow-xs cursor-pointer"
+                      >
+                        <CalendarClock size={13} /> Riprogramma in Agenda
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={savingRinnovoAction}
+                        onClick={() => {
+                          setRinnovoPositivePick("RINNOVO");
+                          setRinnovoSubChoice(subscriptionTypes[0] || "");
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                      >
+                        Rinnovo
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingRinnovoAction}
+                        onClick={() => {
+                          setRinnovoPositivePick("INTEGRAZIONE");
+                          setRinnovoSubChoice(subscriptionTypes[0] || "");
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                      >
+                        Integrazione
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingRinnovoAction}
+                        onClick={() => {
+                          if (confirm("Confermi esito NEGATIVO per questo rinnovo?")) {
+                            handleDirectRinnovoOutcome("NEGATIVO");
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                      >
+                        Negativo
+                      </button>
+                    </div>
+
+                    {rinnovoPositivePick && (
+                      <div className="p-3 rounded-xl bg-white border border-emerald-200 flex items-center gap-2 flex-wrap">
+                        <select
+                          value={rinnovoSubChoice}
+                          onChange={(e) => setRinnovoSubChoice(e.target.value)}
+                          className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold outline-none"
+                        >
+                          <option value="">— Seleziona abbonamento —</option>
+                          {subscriptionTypes.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={savingRinnovoAction || !rinnovoSubChoice}
+                          onClick={() =>
+                            handleDirectRinnovoOutcome(rinnovoPositivePick, {
+                              nuovoAbb: rinnovoSubChoice,
+                            })
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          Conferma {rinnovoPositivePick}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRinnovoPositivePick(null)}
+                          className="px-2 py-1.5 text-xs font-bold text-slate-500 cursor-pointer"
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Quick postpone response date */}
+                    <div className="flex items-center gap-2 flex-wrap pt-1">
+                      <span className="text-[11px] font-bold text-slate-600">
+                        Nuova data risposta:
+                      </span>
+                      <input
+                        type="date"
+                        value={rinnovoNewReplyDate}
+                        onChange={(e) => setRinnovoNewReplyDate(e.target.value)}
+                        className="px-2.5 py-1 rounded-lg border border-violet-200 bg-white text-xs font-bold outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingRinnovoAction || !rinnovoNewReplyDate}
+                        onClick={() =>
+                          handleDirectRinnovoOutcome("IN ATTESA", {
+                            dataRisposta: rinnovoNewReplyDate,
+                          })
+                        }
+                        className="px-3 py-1 rounded-lg bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Sposta Attesa
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Quick 1-click Contact Attempt Logger on Da richiamare / In attesa cards */}
+              {(editDraft.columnId === "recall" || editDraft.columnId === "waiting") && (
+                <ContactAttemptBar
+                  contactAttempts={editDraft.contactAttempts || 0}
+                  personalNotes={editDraft.personalNotes || ""}
+                  currentReminderDate={editDraft.reminderDate}
+                  currentReminderTime={editDraft.reminderTime}
+                  saving={savingTask}
+                  onLogAttempt={handleLogContactAttempt}
+                  onSetReminder={handleSetCustomReminder}
+                  onUpdateAttemptLine={handleUpdateContactAttemptLine}
+                />
               )}
 
               {/* Manual Task Metadata */}
@@ -1799,6 +3256,27 @@ export default function WorkspaceBoard() {
                       onChange={(e) => setEditDraft({ ...editDraft, dueTime: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold outline-none focus:border-[#21b5ba]"
                     />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1 flex items-center gap-1">
+                      <Repeat size={11} className="text-[#21b5ba]" />
+                      Task Ricorrente (si ricrea da solo quando lo completi)
+                    </label>
+                    <select
+                      value={editDraft.recurrence || "none"}
+                      onChange={(e) =>
+                        setEditDraft({
+                          ...editDraft,
+                          recurrence: e.target.value as WorkspaceRecurrence,
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold outline-none focus:border-[#21b5ba]"
+                    >
+                      <option value="none">Nessuna ripetizione (una tantum)</option>
+                      <option value="daily">Ogni giorno (Giornaliero)</option>
+                      <option value="weekly">Ogni settimana (Settimanale)</option>
+                      <option value="monthly">Ogni mese (Mensile)</option>
+                    </select>
                   </div>
                 </div>
               )}
@@ -1990,12 +3468,12 @@ export default function WorkspaceBoard() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => saveTaskDraft()}
+                  onClick={() => saveTaskDraft(undefined, { closeAfter: true })}
                   disabled={savingTask}
                   className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#21b5ba] hover:bg-[#1ca2a7] text-white text-xs font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
                 >
                   {savingTask ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                  Salva Modifiche
+                  Salva e chiudi
                 </button>
               </div>
             </div>
@@ -2167,16 +3645,40 @@ export default function WorkspaceBoard() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">
-                  Etichetta / Tag (opzionale)
-                </label>
-                <input
-                  value={createForm.tag}
-                  onChange={(e) => setCreateForm({ ...createForm, tag: e.target.value })}
-                  placeholder="Es. Richiamo, Preventivo, Promo..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold outline-none focus:border-[#21b5ba]"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1 flex items-center gap-1">
+                    <Repeat size={11} className="text-[#21b5ba]" />
+                    Ripetizione (Task Ricorrente)
+                  </label>
+                  <select
+                    value={createForm.recurrence}
+                    onChange={(e) =>
+                      setCreateForm({
+                        ...createForm,
+                        recurrence: e.target.value as WorkspaceRecurrence,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold outline-none focus:border-[#21b5ba]"
+                  >
+                    <option value="none">Nessuna (una tantum)</option>
+                    <option value="daily">Ogni giorno</option>
+                    <option value="weekly">Ogni settimana</option>
+                    <option value="monthly">Ogni mese</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                    Etichetta / Tag (opzionale)
+                  </label>
+                  <input
+                    value={createForm.tag}
+                    onChange={(e) => setCreateForm({ ...createForm, tag: e.target.value })}
+                    placeholder="Es. Richiamo, Preventivo, Promo..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold outline-none focus:border-[#21b5ba]"
+                  />
+                </div>
               </div>
 
               <div>
@@ -2408,6 +3910,63 @@ export default function WorkspaceBoard() {
           </div>
         </div>
       )}
+      {/* Agenda Outcome Popups (when closing Agenda outcomes directly from a Task card!) */}
+      <SalePopup
+        isOpen={salePopup.open}
+        onClose={() => setSalePopup({ open: false, entry: null })}
+        entry={salePopup.entry}
+        subscriptionTypes={subscriptionTypes}
+        onConfirm={confirmSale}
+      />
+
+      <ReschedulePopup
+        isOpen={reschedulePopup.open}
+        onClose={() => setReschedulePopup({ open: false, entry: null })}
+        entry={reschedulePopup.entry}
+        onConfirm={confirmMiss}
+      />
+
+      <VerifyPopup
+        isOpen={verifyPopup.open}
+        onClose={() => setVerifyPopup({ open: false, entry: null })}
+        entry={verifyPopup.entry}
+        onConfirm={confirmVerify}
+      />
+
+      <AbsentPopup
+        isOpen={absentPopup.open}
+        onClose={() => setAbsentPopup({ open: false, entry: null })}
+        entry={absentPopup.entry}
+        onConfirm={confirmAbsent}
+      />
+
+      {/* Miss Reschedule EntryDrawer (from OutcomeButtons -> Miss) */}
+      <EntryDrawer
+        isOpen={rescheduleDrawerOpen}
+        onClose={() => setRescheduleDrawerOpen(false)}
+        entry={rescheduleEntryData}
+        section={rescheduleEntryData?.section || "MISS CON APPUNTAMENTO"}
+        date={todayISO}
+        onSave={onRescheduleSaved}
+        onDelete={() => {}}
+        allowSectionChange={true}
+      />
+
+      {/* Quick "Riprogramma in Agenda" EntryDrawer (from Assente card button) */}
+      <EntryDrawer
+        isOpen={quickRescheduleOpen}
+        onClose={() => {
+          setQuickRescheduleOpen(false);
+          setQuickRescheduleSource(null);
+          setQuickRescheduleDraft(null);
+        }}
+        entry={quickRescheduleDraft}
+        section={quickRescheduleDraft?.section || "MISS CON APPUNTAMENTO"}
+        date={todayISO}
+        onSave={handleQuickRescheduleSaved}
+        onDelete={() => {}}
+        allowSectionChange={true}
+      />
     </div>
   );
 }

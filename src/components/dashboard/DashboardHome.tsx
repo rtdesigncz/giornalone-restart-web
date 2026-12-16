@@ -27,6 +27,7 @@ import AbsentTask from "./AbsentTask";
 import AbsentListPopup from "./AbsentListPopup";
 import ConfirmationListPopup from "./ConfirmationListPopup";
 import StaffAnnouncementBanner from "./StaffAnnouncementBanner";
+import MyDayWidget from "./MyDayWidget";
 import { useProfile } from "@/contexts/ProfileContext";
 import { PROFILE_ACCENT_STYLES } from "@/lib/workspaceTypes";
 
@@ -479,7 +480,10 @@ export default function DashboardHome() {
     return (
         <>
             {/* Mobile View */}
-            <div className="md:hidden">
+            <div className="md:hidden space-y-3">
+                <div className="px-1 pt-1">
+                    <MyDayWidget />
+                </div>
                 <DashboardMobile
                     stats={stats}
                     loading={loading}
@@ -531,6 +535,9 @@ export default function DashboardHome() {
 
                 {/* Bacheca Avvisi per lo Staff */}
                 <StaffAnnouncementBanner />
+
+                {/* Mini-widget personalizzato "La mia Giornata" */}
+                <MyDayWidget />
 
                 {/* Collapsible Stats Section */}
                 <div className="space-y-4">

@@ -2,6 +2,10 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import {
+  computeBoardHealth,
+  computeNextRecurrenceDate,
+  getRomeNowHHMM,
+  getRomeTodayISO,
   getWorkspaceAdminClient,
   loadAndSyncBoard,
   loadAppProfiles,
@@ -10,8 +14,10 @@ import {
   verifyManagerToken,
 } from "@/lib/workspaceServer";
 import {
+  TeamMemberHealth,
   WorkspaceColumnId,
   WorkspacePriority,
+  WorkspaceRecurrence,
   WorkspaceStickyNote,
   WorkspaceTask,
 } from "@/lib/workspaceTypes";
@@ -20,6 +26,7 @@ export const dynamic = "force-dynamic";
 
 const VALID_COLUMNS = new Set<WorkspaceColumnId>(["todo", "recall", "waiting", "done"]);
 const VALID_PRIORITIES = new Set<WorkspacePriority>(["low", "normal", "high"]);
+const VALID_RECURRENCES = new Set<WorkspaceRecurrence>(["none", "daily", "weekly", "monthly"]);
 const VALID_NOTE_COLORS = new Set<WorkspaceStickyNote["color"]>([
   "yellow",
   "teal",
@@ -58,25 +65,30 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const ownerKey = (url.searchParams.get("ownerKey") || "").trim();
     const wantSummary = url.searchParams.get("summary") === "1";
+    const wantMyDay = url.searchParams.get("myDay") === "1";
 
     const supabase = getWorkspaceAdminClient();
     const profiles = await loadAppProfiles(supabase);
+    const todayISO = getRomeTodayISO();
+    const nowHHMM = getRomeNowHHMM();
 
-    // Team summary (Club Manager only): returns open/done counts for every profile board
+    // Team summary (Club Manager only): returns full TeamMemberHealth for every profile board
     if (wantSummary) {
       const managerToken = req.headers.get("x-manager-token");
       if (!verifyManagerToken(managerToken)) {
         return NextResponse.json({ error: "Accesso riservato al Club Manager." }, { status: 403 });
       }
       const counts: Record<string, { open: number; total: number }> = {};
+      const health: Record<string, TeamMemberHealth> = {};
       await Promise.all(
         profiles.map(async (p) => {
           const b = await loadAndSyncBoard(supabase, p);
-          const open = b.tasks.filter((t) => t.columnId !== "done").length;
-          counts[p.key] = { open, total: b.tasks.length };
+          const h = computeBoardHealth(b, todayISO, nowHHMM);
+          health[p.key] = h;
+          counts[p.key] = { open: h.open, total: h.total };
         })
       );
-      return NextResponse.json({ counts }, { headers: { "Cache-Control": "no-store" } });
+      return NextResponse.json({ counts, health }, { headers: { "Cache-Control": "no-store" } });
     }
 
     if (!ownerKey) {
@@ -97,8 +109,17 @@ export async function GET(req: Request) {
     }
 
     const board = await loadAndSyncBoard(supabase, targetProfile);
+    const health = computeBoardHealth(board, todayISO, nowHHMM);
+
+    if (wantMyDay) {
+      return NextResponse.json(
+        { health, profile: targetProfile },
+        { headers: { "Cache-Control": "no-store, max-age=0" } }
+      );
+    }
+
     return NextResponse.json(
-      { board, profile: targetProfile },
+      { board, health, profile: targetProfile },
       { headers: { "Cache-Control": "no-store, max-age=0" } }
     );
   } catch (err: any) {
@@ -150,6 +171,9 @@ export async function POST(req: Request) {
       const priority: WorkspacePriority = VALID_PRIORITIES.has(body?.priority)
         ? body.priority
         : "normal";
+      const recurrence: WorkspaceRecurrence = VALID_RECURRENCES.has(body?.recurrence)
+        ? body.recurrence
+        : "none";
 
       const newTask: WorkspaceTask = {
         id: `task_${crypto.randomBytes(6).toString("hex")}`,
@@ -164,6 +188,8 @@ export async function POST(req: Request) {
         agendaSection: null,
         dueDate: body?.dueDate ? String(body.dueDate).trim() : null,
         dueTime: body?.dueTime ? String(body.dueTime).trim().slice(0, 5) : null,
+        reminderDate: null,
+        reminderTime: null,
         agendaNote: null,
         agendaOutcome: null,
         agendaDetached: false,
@@ -179,8 +205,12 @@ export async function POST(req: Request) {
               }))
           : [],
         priority,
+        contactAttempts: 0,
+        recurrence,
+        recurrenceSpawned: false,
         assignedBy: body?.assignedBy ? String(body.assignedBy).trim() : null,
         tag: body?.tag ? String(body.tag).trim() : null,
+        completedDate: columnId === "done" ? getRomeTodayISO() : null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -264,6 +294,16 @@ export async function PATCH(req: Request) {
         ? patch.columnId
         : prev.columnId;
       const columnChanged = nextColumnId !== prev.columnId;
+      const nextRecurrence: WorkspaceRecurrence =
+        prev.sourceType === "manual" && VALID_RECURRENCES.has(patch.recurrence)
+          ? patch.recurrence
+          : prev.recurrence || "none";
+      const justCompleted = nextColumnId === "done" && prev.columnId !== "done";
+      const shouldSpawnRecurrence =
+        justCompleted &&
+        prev.sourceType === "manual" &&
+        nextRecurrence !== "none" &&
+        !prev.recurrenceSpawned;
 
       const updated: WorkspaceTask = {
         ...prev,
@@ -298,10 +338,32 @@ export async function PATCH(req: Request) {
               ? String(patch.dueTime).trim().slice(0, 5)
               : null
             : prev.dueTime,
+        reminderDate:
+          "reminderDate" in patch
+            ? patch.reminderDate
+              ? String(patch.reminderDate).trim()
+              : null
+            : prev.reminderDate ?? null,
+        reminderTime:
+          "reminderTime" in patch
+            ? patch.reminderTime
+              ? String(patch.reminderTime).trim().slice(0, 5)
+              : null
+            : prev.reminderTime ?? null,
         personalNotes:
           typeof patch.personalNotes === "string" ? patch.personalNotes : prev.personalNotes,
         priority: VALID_PRIORITIES.has(patch.priority) ? patch.priority : prev.priority,
+        contactAttempts:
+          typeof patch.contactAttempts === "number"
+            ? Math.max(0, Math.floor(patch.contactAttempts))
+            : prev.contactAttempts ?? 0,
+        recurrence: nextRecurrence,
+        recurrenceSpawned: shouldSpawnRecurrence ? true : prev.recurrenceSpawned,
         tag: "tag" in patch ? (patch.tag ? String(patch.tag).trim() : null) : prev.tag,
+        completedDate:
+          nextColumnId === "done"
+            ? prev.completedDate || getRomeTodayISO()
+            : null,
         checklist: Array.isArray(patch.checklist)
           ? patch.checklist
               .filter((c: any) => c && String(c.text || "").trim())
@@ -316,8 +378,34 @@ export async function PATCH(req: Request) {
 
       const tasks = [...board.tasks];
       tasks[idx] = updated;
+
+      let spawnedTask: WorkspaceTask | null = null;
+      if (shouldSpawnRecurrence) {
+        const nextDueDate = computeNextRecurrenceDate(updated.dueDate, nextRecurrence);
+        spawnedTask = {
+          ...updated,
+          id: `task_${crypto.randomBytes(6).toString("hex")}`,
+          columnId: "todo",
+          order: 0,
+          dueDate: nextDueDate,
+          reminderDate: null,
+          reminderTime: null,
+          contactAttempts: 0,
+          recurrenceSpawned: false,
+          completedDate: null,
+          checklist: (updated.checklist || []).map((c) => ({
+            ...c,
+            id: `chk_${crypto.randomBytes(4).toString("hex")}`,
+            done: false,
+          })),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        tasks.unshift(spawnedTask);
+      }
+
       const saved = await saveBoardRaw(supabase, { ...board, tasks });
-      return NextResponse.json({ ok: true, task: updated, board: saved });
+      return NextResponse.json({ ok: true, task: updated, spawnedTask, board: saved });
     }
 
     if (action === "reorderTasks") {
@@ -401,6 +489,11 @@ export async function DELETE(req: Request) {
       if (target?.sourceType === "agenda" && target.sourceId) {
         if (!dismissedAgendaIds.includes(String(target.sourceId))) {
           dismissedAgendaIds.push(String(target.sourceId));
+        }
+      } else if (target?.sourceType === "rinnovo" && target.sourceId) {
+        const rinKey = `rin:${target.sourceId}`;
+        if (!dismissedAgendaIds.includes(rinKey)) {
+          dismissedAgendaIds.push(rinKey);
         }
       }
       const saved = await saveBoardRaw(supabase, {

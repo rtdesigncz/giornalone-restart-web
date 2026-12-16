@@ -78,6 +78,19 @@ export const WORKSPACE_COLUMNS: WorkspaceColumnMeta[] = [
 ];
 
 export type WorkspacePriority = "low" | "normal" | "high";
+export type WorkspaceRecurrence = "none" | "daily" | "weekly" | "monthly";
+
+export interface TeamMemberHealth {
+  open: number;
+  total: number;
+  todoToday: number;
+  missingOutcome: number;
+  recall: number;
+  assenti: number;
+  waiting: number;
+  doneToday: number;
+  doneWeek: number;
+}
 
 export interface WorkspaceChecklistItem {
   id: string;
@@ -90,21 +103,27 @@ export interface WorkspaceTask {
   ownerKey: string;
   columnId: WorkspaceColumnId;
   order: number;
-  sourceType: "agenda" | "manual";
-  /** entries.id when sourceType === "agenda" */
+  sourceType: "agenda" | "rinnovo" | "manual";
+  /** entries.id when sourceType === "agenda", or rinnovi_items.id when sourceType === "rinnovo" */
   sourceId?: string | null;
   title: string;
   clientName?: string | null;
   phone?: string | null;
   /** Agenda section name */
   agendaSection?: string | null;
+  /** Linked Rinnovi campaign month (YYYY-MM) when sourceType === "rinnovo" */
+  rinnovoMonth?: string | null;
   /** YYYY-MM-DD */
   dueDate?: string | null;
   /** HH:MM */
   dueTime?: string | null;
-  /** Read-only note coming from Agenda entry */
+  /** Optional custom follow-up reminder override (YYYY-MM-DD) — never overwritten by Agenda/Rinnovi sync */
+  reminderDate?: string | null;
+  /** Optional custom follow-up reminder override (HH:MM) — never overwritten by Agenda/Rinnovi sync */
+  reminderTime?: string | null;
+  /** Read-only note coming from Agenda entry or Rinnovo */
   agendaNote?: string | null;
-  /** Summary of outcome in Agenda (e.g. "Venduto", "Negativo", "Miss", "Assente", "Contattato", "Presentato") */
+  /** Summary of outcome in Agenda or Rinnovo */
   agendaOutcome?: string | null;
   /** True if the entry was removed/reassigned in Agenda while user had custom notes */
   agendaDetached?: boolean;
@@ -114,10 +133,18 @@ export interface WorkspaceTask {
   personalNotes: string;
   checklist: WorkspaceChecklistItem[];
   priority: WorkspacePriority;
+  /** Number of logged contact attempts (Non risponde / Scritto su WA) */
+  contactAttempts?: number;
+  /** Recurrence rule for manual tasks */
+  recurrence?: WorkspaceRecurrence;
+  /** True once completing a recurring task has spawned the next occurrence */
+  recurrenceSpawned?: boolean;
   /** Name of whoever assigned/delegated the task if different from owner */
   assignedBy?: string | null;
   /** Optional tag / label */
   tag?: string | null;
+  /** ISO date (YYYY-MM-DD) when moved to done */
+  completedDate?: string | null;
   createdAt: string;
   updatedAt: string;
 }

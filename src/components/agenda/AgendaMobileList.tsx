@@ -83,6 +83,12 @@ export default function AgendaMobileList({
         fetchRows();
     }, [section, dateParam]);
 
+    useEffect(() => {
+        const onExternalUpdate = () => fetchRows();
+        window.addEventListener("gl-workspace-updated", onExternalUpdate);
+        return () => window.removeEventListener("gl-workspace-updated", onExternalUpdate);
+    }, [section, dateParam]);
+
     // Outcome Manager
     const {
         salePopup, setSalePopup,

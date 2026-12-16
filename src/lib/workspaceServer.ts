@@ -4,8 +4,10 @@ import crypto from "crypto";
 import {
   AppProfile,
   SYNCED_AGENDA_SECTIONS,
+  TeamMemberHealth,
   WorkspaceBoardData,
   WorkspaceColumnId,
+  WorkspaceRecurrence,
   WorkspaceTask,
   getInitials,
 } from "./workspaceTypes";
@@ -16,6 +18,51 @@ const SB_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 const BUCKET_NAME = "workspace-data";
 const SECURITY_DIR = "security";
 const BOARDS_DIR = "boards";
+const RINNOVI_ASSIGN_DIR = "rinnovi-assignments";
+
+export interface RinnovoAssignmentRecord {
+  ownerKey: string;
+  ownerName: string;
+  consulenteId: string | null;
+  updatedAt: string;
+}
+
+export async function loadRinnoviAssignments(
+  supabase: ReturnType<typeof getWorkspaceAdminClient>
+): Promise<Record<string, RinnovoAssignmentRecord>> {
+  try {
+    const latest = await listLatestJsonInDir(supabase, RINNOVI_ASSIGN_DIR);
+    if (!latest) return {};
+    const parsed = await readJsonFile<Record<string, RinnovoAssignmentRecord>>(
+      supabase,
+      latest.path
+    );
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function setRinnovoAssignment(
+  supabase: ReturnType<typeof getWorkspaceAdminClient>,
+  rinnovoItemId: string,
+  assignment: { ownerKey: string; ownerName: string; consulenteId: string | null } | null
+): Promise<Record<string, RinnovoAssignmentRecord>> {
+  const current = await loadRinnoviAssignments(supabase);
+  const next = { ...current };
+  if (!assignment || !assignment.ownerKey) {
+    delete next[rinnovoItemId];
+  } else {
+    next[rinnovoItemId] = {
+      ownerKey: assignment.ownerKey,
+      ownerName: assignment.ownerName,
+      consulenteId: assignment.consulenteId ?? null,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  await writeVersionedJson(supabase, RINNOVI_ASSIGN_DIR, next, 6);
+  return next;
+}
 
 const MANAGER_TOKEN_TTL_MS = 18 * 60 * 60 * 1000; // 18 hours
 
@@ -524,11 +571,257 @@ function toShortTime(timeStr: string | null | undefined): string | null {
   return String(timeStr).slice(0, 5);
 }
 
+export function getRomeNowHHMM(): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Europe/Rome",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date());
+    const rawH = parts.find((p) => p.type === "hour")?.value || "00";
+    const hh = rawH === "24" ? "00" : rawH;
+    const mm = parts.find((p) => p.type === "minute")?.value || "00";
+    return `${hh}:${mm}`;
+  } catch {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+}
+
+export function computeNextRecurrenceDate(
+  baseDateISO: string | null | undefined,
+  recurrence: WorkspaceRecurrence
+): string {
+  const todayISO = getRomeTodayISO();
+  const start = baseDateISO && baseDateISO >= todayISO ? baseDateISO : todayISO;
+  const [y, m, d] = start.split("-").map(Number);
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
+  if (recurrence === "daily") {
+    dt.setUTCDate(dt.getUTCDate() + 1);
+  } else if (recurrence === "weekly") {
+    dt.setUTCDate(dt.getUTCDate() + 7);
+  } else if (recurrence === "monthly") {
+    dt.setUTCMonth(dt.getUTCMonth() + 1);
+  }
+  return dt.toISOString().slice(0, 10);
+}
+
+export function computeBoardHealth(
+  board: WorkspaceBoardData,
+  todayISO = getRomeTodayISO(),
+  nowHHMM = getRomeNowHHMM()
+): TeamMemberHealth {
+  const weekAgoISO = shiftDateISO(todayISO, -7);
+  let open = 0;
+  let todoToday = 0;
+  let missingOutcome = 0;
+  let recall = 0;
+  let assenti = 0;
+  let waiting = 0;
+  let doneToday = 0;
+  let doneWeek = 0;
+
+  for (const t of board.tasks || []) {
+    if (t.columnId === "done") {
+      const doneDate = t.completedDate || t.dueDate || t.updatedAt?.slice(0, 10) || "";
+      if (doneDate === todayISO) doneToday++;
+      if (doneDate >= weekAgoISO && doneDate <= todayISO) doneWeek++;
+      continue;
+    }
+
+    open++;
+    const isMissingAgenda =
+      t.sourceType === "agenda" &&
+      !t.agendaOutcome &&
+      Boolean(
+        t.dueDate &&
+          (t.dueDate < todayISO || (t.dueDate === todayISO && t.dueTime && t.dueTime <= nowHHMM))
+      );
+    const isExpiredRinnovo =
+      t.sourceType === "rinnovo" &&
+      t.agendaOutcome === "Rinnovo In Attesa" &&
+      Boolean(t.dueDate && t.dueDate < todayISO);
+
+    if (isMissingAgenda || isExpiredRinnovo) missingOutcome++;
+
+    if (t.columnId === "todo") {
+      // Match today's /tasks "Da fare" column: today's tasks + carried-forward past tasks
+      if (t.dueDate && t.dueDate <= todayISO) todoToday++;
+    } else if (t.columnId === "recall") {
+      if (t.dueDate && t.dueDate <= todayISO) {
+        recall++;
+        if (t.agendaOutcome === "Assente") assenti++;
+      }
+    } else if (t.columnId === "waiting") {
+      // Match today's /tasks "In attesa risposta" column: only items due today (or past if manual), NOT future days
+      if (t.dueDate && t.dueDate <= todayISO) waiting++;
+    }
+  }
+
+  return {
+    open,
+    total: (board.tasks || []).length,
+    todoToday,
+    missingOutcome,
+    recall,
+    assenti,
+    waiting,
+    doneToday,
+    doneWeek,
+  };
+}
+
+function getPrevMonthStr(todayISO: string): string {
+  const [y, m] = todayISO.split("-").map(Number);
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 2, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Loads recent rinnovi_items (prev month onwards, non-excluded) + resolves which consulente_id owns each item
+ * (via entry_id -> entries.consulente_id, or fallback to latest renewal entry for that client).
+ */
+async function loadRecentRinnoviForSync(
+  supabase: ReturnType<typeof getWorkspaceAdminClient>,
+  todayISO: string,
+  existingRinnovoIds: string[],
+  managerConsulenteId: string | null
+): Promise<
+  Map<
+    string,
+    {
+      id: string;
+      esito: string | null;
+      escluso: boolean;
+      data_risposta: string | null;
+      mese_riferimento: string | null;
+      disciplina: string | null;
+      note: string | null;
+      clientName: string;
+      phone: string | null;
+      consulenteId: string | null;
+      resolvedOwnerKey: string;
+    }
+  >
+> {
+  const result = new Map<string, any>();
+  try {
+    const minMonth = getPrevMonthStr(todayISO);
+
+    // Fetch all current/recent IN ATTESA items + any existing synced rinnovo IDs + explicit assignments!
+    const [{ data: activeWaiting }, { data: existingTracked }, assignments] = await Promise.all([
+      supabase
+        .from("rinnovi_items")
+        .select(
+          `id, client_id, entry_id, esito, escluso, data_risposta, mese_riferimento, disciplina, note, client:clients(nome, cognome, telefono)`
+        )
+        .eq("esito", "IN ATTESA")
+        .eq("escluso", false)
+        .gte("mese_riferimento", minMonth),
+      existingRinnovoIds.length > 0
+        ? supabase
+            .from("rinnovi_items")
+            .select(
+              `id, client_id, entry_id, esito, escluso, data_risposta, mese_riferimento, disciplina, note, client:clients(nome, cognome, telefono)`
+            )
+            .in("id", existingRinnovoIds)
+        : Promise.resolve({ data: [] as any[] }),
+      loadRinnoviAssignments(supabase),
+    ]);
+
+    const combinedMap = new Map<string, any>();
+    for (const r of [...(activeWaiting || []), ...(existingTracked || [])]) {
+      combinedMap.set(String(r.id), r);
+    }
+    if (combinedMap.size === 0) return result;
+
+    const rows = Array.from(combinedMap.values());
+    const entryIds = Array.from(new Set(rows.map((r) => r.entry_id).filter(Boolean)));
+    const clientIdsWithoutEntry = Array.from(
+      new Set(rows.filter((r) => !r.entry_id && r.client_id).map((r) => r.client_id))
+    );
+
+    const entryConsulenteMap = new Map<string, string | null>();
+    const clientConsulenteMap = new Map<string, string | null>();
+
+    await Promise.all([
+      entryIds.length > 0
+        ? supabase
+            .from("entries")
+            .select("id, consulente_id")
+            .in("id", entryIds)
+            .then(({ data }) => {
+              for (const e of data || []) {
+                entryConsulenteMap.set(String(e.id), e.consulente_id || null);
+              }
+            })
+        : Promise.resolve(),
+      clientIdsWithoutEntry.length > 0
+        ? supabase
+            .from("entries")
+            .select("client_id, consulente_id, entry_date")
+            .in("client_id", clientIdsWithoutEntry)
+            .eq("section", "APPUNTAMENTI RINNOVI E INTEGRAZIONI")
+            .order("entry_date", { ascending: false })
+            .then(({ data }) => {
+              for (const e of data || []) {
+                const cid = String(e.client_id);
+                if (!clientConsulenteMap.has(cid) && e.consulente_id) {
+                  clientConsulenteMap.set(cid, e.consulente_id);
+                }
+              }
+            })
+        : Promise.resolve(),
+    ]);
+
+    for (const r of rows) {
+      const cl = Array.isArray(r.client) ? r.client[0] : r.client;
+      const clientName = cl
+        ? `${cl.cognome || ""} ${cl.nome || ""}`.trim() || "Cliente Rinnovo"
+        : "Cliente Rinnovo";
+      const explicitAssign = assignments[String(r.id)] || null;
+      const agendaConsulenteId = r.entry_id
+        ? entryConsulenteMap.get(String(r.entry_id)) || null
+        : r.client_id
+          ? clientConsulenteMap.get(String(r.client_id)) || null
+          : null;
+
+      let resolvedOwnerKey = "desk";
+      if (explicitAssign?.ownerKey) {
+        resolvedOwnerKey = explicitAssign.ownerKey;
+      } else if (agendaConsulenteId) {
+        resolvedOwnerKey =
+          managerConsulenteId && agendaConsulenteId === managerConsulenteId
+            ? "manager"
+            : `consultant:${agendaConsulenteId}`;
+      }
+
+      result.set(String(r.id), {
+        id: String(r.id),
+        esito: r.esito || null,
+        escluso: Boolean(r.escluso),
+        data_risposta: r.data_risposta || null,
+        mese_riferimento: r.mese_riferimento || null,
+        disciplina: r.disciplina || null,
+        note: r.note || null,
+        clientName,
+        phone: cl?.telefono || null,
+        consulenteId: explicitAssign ? explicitAssign.consulenteId : agendaConsulenteId,
+        resolvedOwnerKey,
+      });
+    }
+  } catch (err) {
+    console.error("Rinnovi sync error:", err);
+  }
+  return result;
+}
+
 /**
  * Loads a profile's board and synchronizes:
  * - All today & future Agenda entries (5 sections excluding TOUR SPONTANEI)
  * - Plus last 14 days of unresolved Agenda entries (Assenti da richiamare & esiti mancanti)
- *   so nothing stays hanging without an outcome!
+ * - Plus Rinnovi "IN ATTESA" synced automatically into column "waiting" (In attesa risposta)
  */
 export async function loadAndSyncBoard(
   supabase: ReturnType<typeof getWorkspaceAdminClient>,
@@ -536,6 +829,7 @@ export async function loadAndSyncBoard(
 ): Promise<WorkspaceBoardData> {
   const board = await loadBoardRaw(supabase, targetProfile.key);
   const todayISO = getRomeTodayISO();
+  const nowHHMM = getRomeNowHHMM();
   const lookbackISO = shiftDateISO(todayISO, -14);
 
   let query = supabase
@@ -556,9 +850,18 @@ export async function loadAndSyncBoard(
     return board;
   }
 
-  const [{ data: entries, error }, passLinkedIds] = await Promise.all([
+  const existingRinnovoIds = board.tasks
+    .filter((t) => t.sourceType === "rinnovo" && t.sourceId)
+    .map((t) => String(t.sourceId));
+
+  const allProfiles = await loadAppProfiles(supabase);
+  const managerConsulenteId =
+    allProfiles.find((p) => p.role === "manager")?.consulenteId || null;
+
+  const [{ data: entries, error }, passLinkedIds, rinnoviMap] = await Promise.all([
     query,
     loadPassLinkedEntryIds(supabase),
+    loadRecentRinnoviForSync(supabase, todayISO, existingRinnovoIds, managerConsulenteId),
   ]);
   if (error) {
     console.error("Agenda sync query error:", error);
@@ -576,24 +879,138 @@ export async function loadAndSyncBoard(
     liveById.set(String(e.id), e);
   }
 
+  // Filter rinnovi belonging to this profile using explicit assignment -> agenda fallback -> desk
+  const profileRinnoviById = new Map<string, ReturnType<typeof rinnoviMap.get>>();
+  for (const [rid, rin] of rinnoviMap.entries()) {
+    if (rin.resolvedOwnerKey === targetProfile.key) {
+      profileRinnoviById.set(rid, rin);
+    }
+  }
+
   let changed = false;
   const nowIso = new Date().toISOString();
   const existingBySourceId = new Map<string, WorkspaceTask>();
+  const existingRinnovoBySourceId = new Map<string, WorkspaceTask>();
   for (const t of board.tasks) {
     if (t.sourceType === "agenda" && t.sourceId) {
       existingBySourceId.set(String(t.sourceId), t);
+    } else if (t.sourceType === "rinnovo" && t.sourceId) {
+      existingRinnovoBySourceId.set(String(t.sourceId), t);
     }
   }
 
   const updatedTasks: WorkspaceTask[] = [];
 
-  // 1. Keep manual tasks + update/reconcile existing synced agenda tasks
+  // 1. Keep manual tasks + update/reconcile existing synced agenda & rinnovo tasks
   for (const task of board.tasks) {
-    if (task.sourceType !== "agenda" || !task.sourceId) {
+    if (task.sourceType === "manual" || !task.sourceId) {
       updatedTasks.push(task);
       continue;
     }
 
+    // --- RINNOVO SYNC RECONCILIATION ---
+    if (task.sourceType === "rinnovo") {
+      const rid = String(task.sourceId);
+      const rin = rinnoviMap.get(rid);
+      if (!rin) {
+        updatedTasks.push(task);
+        continue;
+      }
+
+      const belongsToMe = rin.resolvedOwnerKey === targetProfile.key;
+
+      if (!belongsToMe) {
+        const hasPersonalWork =
+          Boolean(task.personalNotes?.trim()) || (task.checklist && task.checklist.length > 0);
+        if (hasPersonalWork) {
+          if (!task.agendaDetached) {
+            changed = true;
+            updatedTasks.push({ ...task, agendaDetached: true, updatedAt: nowIso });
+          } else {
+            updatedTasks.push(task);
+          }
+        } else {
+          changed = true;
+        }
+        continue;
+      }
+
+      const isClosedRinnovo =
+        rin.escluso ||
+        rin.esito === "RINNOVO" ||
+        rin.esito === "INTEGRAZIONE" ||
+        rin.esito === "NEGATIVO";
+      const nextOutcome = rin.escluso
+        ? "Rinnovo Escluso"
+        : rin.esito === "IN ATTESA"
+          ? "Rinnovo In Attesa"
+          : rin.esito
+            ? `Rinnovo: ${rin.esito}`
+            : null;
+      const nextNote = [
+        rin.disciplina,
+        rin.mese_riferimento ? `Campagna ${rin.mese_riferimento}` : null,
+        rin.note,
+      ]
+        .filter(Boolean)
+        .join(" • ");
+      const nextDueDate = rin.data_risposta || task.dueDate || todayISO;
+      const isExpiredWaiting = Boolean(nextDueDate && nextDueDate < todayISO);
+      let nextCol: WorkspaceColumnId = task.columnId;
+      if (isClosedRinnovo && task.columnId !== "done") {
+        nextCol = "done";
+      } else if (rin.esito === "IN ATTESA") {
+        if (isExpiredWaiting && task.columnId === "waiting") {
+          // Expired "In attesa risposta" -> escalates to "Da fare" in red so it gets acted on!
+          nextCol = "todo";
+        } else if (!isExpiredWaiting && task.columnId === "todo" && !task.userMovedColumn) {
+          // Future response date -> returns cleanly to "In attesa risposta"
+          nextCol = "waiting";
+        } else if (!isExpiredWaiting && task.dueDate !== nextDueDate && task.columnId === "todo") {
+          // Response date was rescheduled to today/future -> move back to "In attesa risposta"
+          nextCol = "waiting";
+        } else if (!task.userMovedColumn && task.columnId !== "waiting" && !isExpiredWaiting) {
+          nextCol = "waiting";
+        }
+      }
+      const nextCompletedDate =
+        nextCol === "done" ? task.completedDate || todayISO : task.completedDate;
+
+      const hasDiff =
+        task.title !== rin.clientName ||
+        task.clientName !== rin.clientName ||
+        task.phone !== rin.phone ||
+        task.dueDate !== nextDueDate ||
+        task.agendaNote !== (nextNote || null) ||
+        task.agendaOutcome !== nextOutcome ||
+        task.rinnovoMonth !== rin.mese_riferimento ||
+        task.columnId !== nextCol ||
+        task.completedDate !== nextCompletedDate ||
+        Boolean(task.agendaDetached);
+
+      if (hasDiff) {
+        changed = true;
+        updatedTasks.push({
+          ...task,
+          title: rin.clientName,
+          clientName: rin.clientName,
+          phone: rin.phone,
+          dueDate: nextDueDate,
+          agendaNote: nextNote || null,
+          agendaOutcome: nextOutcome,
+          rinnovoMonth: rin.mese_riferimento,
+          agendaDetached: false,
+          columnId: nextCol,
+          completedDate: nextCompletedDate,
+          updatedAt: nowIso,
+        });
+      } else {
+        updatedTasks.push(task);
+      }
+      continue;
+    }
+
+    // --- AGENDA SYNC RECONCILIATION ---
     const sourceId = String(task.sourceId);
     const live = liveById.get(sourceId);
 
@@ -608,21 +1025,33 @@ export async function loadAndSyncBoard(
 
       let nextCol: WorkspaceColumnId = task.columnId;
       const outcomeChanged = task.agendaOutcome !== outcome.label;
+      const isPassedWithoutOutcome =
+        !outcome.isClosed &&
+        outcome.autoColumn === "todo" &&
+        Boolean(
+          nextDate &&
+            (nextDate < todayISO || (nextDate === todayISO && nextTime && nextTime <= nowHHMM))
+        );
 
       if (outcome.isClosed) {
-        // Any final Agenda outcome (Venduto / Negativo / Miss / Contattato) always completes the card
         if (outcomeChanged || !task.userMovedColumn) {
           nextCol = "done";
         }
       } else if (outcome.autoColumn === "recall") {
-        // Assente -> moves automatically to "Da richiamare / Riprogrammare"
         if (outcomeChanged || (!task.userMovedColumn && task.columnId !== "waiting")) {
           nextCol = "recall";
         }
+      } else if (isPassedWithoutOutcome && task.columnId === "waiting") {
+        // Appointment was parked in "In attesa" but passed with NO outcome -> escalate back to "Da fare" in red!
+        nextCol = "todo";
       } else if (!task.userMovedColumn) {
-        // No outcome yet (or Presentato): stays in "Da fare"
         nextCol = "todo";
       }
+
+      const nextCompletedDate =
+        nextCol === "done"
+          ? task.completedDate || (nextCol !== task.columnId ? todayISO : live.entry_date || todayISO)
+          : null;
 
       const hasDiff =
         task.title !== nextTitle ||
@@ -634,6 +1063,7 @@ export async function loadAndSyncBoard(
         task.agendaNote !== nextAgendaNote ||
         task.agendaOutcome !== outcome.label ||
         task.columnId !== nextCol ||
+        task.completedDate !== nextCompletedDate ||
         Boolean(task.agendaDetached);
 
       if (hasDiff) {
@@ -650,6 +1080,7 @@ export async function loadAndSyncBoard(
           agendaOutcome: outcome.label,
           agendaDetached: false,
           columnId: nextCol,
+          completedDate: nextCompletedDate,
           updatedAt: nowIso,
         });
       } else {
@@ -715,6 +1146,54 @@ export async function loadAndSyncBoard(
       priority: "normal",
       assignedBy: null,
       tag: null,
+      completedDate: outcome.autoColumn === "done" ? live.entry_date || todayISO : null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  }
+
+  // 3. Insert brand-new Rinnovi "IN ATTESA" into column "waiting" (In attesa risposta)
+  for (const [rid, rin] of profileRinnoviById.entries()) {
+    if (!rin || rin.esito !== "IN ATTESA" || rin.escluso) continue;
+    const dismissKey = `rin:${rid}`;
+    if (existingRinnovoBySourceId.has(rid) || dismissedSet.has(dismissKey)) continue;
+
+    const noteSummary = [
+      rin.disciplina,
+      rin.mese_riferimento ? `Campagna ${rin.mese_riferimento}` : null,
+      rin.note,
+    ]
+      .filter(Boolean)
+      .join(" • ");
+
+    const initialDue = rin.data_risposta || todayISO;
+    const isExpired = Boolean(initialDue && initialDue < todayISO);
+
+    changed = true;
+    updatedTasks.push({
+      id: `rin_${rid}`,
+      ownerKey: targetProfile.key,
+      columnId: isExpired ? "todo" : "waiting",
+      order: nextOrder++,
+      sourceType: "rinnovo",
+      sourceId: rid,
+      title: rin.clientName,
+      clientName: rin.clientName,
+      phone: rin.phone,
+      agendaSection: "APPUNTAMENTI RINNOVI E INTEGRAZIONI",
+      rinnovoMonth: rin.mese_riferimento,
+      dueDate: initialDue,
+      dueTime: null,
+      agendaNote: noteSummary || null,
+      agendaOutcome: "Rinnovo In Attesa",
+      agendaDetached: false,
+      userMovedColumn: false,
+      personalNotes: "",
+      checklist: [],
+      priority: "normal",
+      assignedBy: null,
+      tag: "Rinnovo",
+      completedDate: null,
       createdAt: nowIso,
       updatedAt: nowIso,
     });

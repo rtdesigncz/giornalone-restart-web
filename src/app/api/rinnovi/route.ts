@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { getWorkspaceAdminClient, loadRinnoviAssignments } from "@/lib/workspaceServer";
 
 const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SB_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -77,17 +78,20 @@ export async function GET(req: Request) {
       }
     }
 
-    // 2. Fetch all rinnovi_items for this month
-    const { data: items, error: itemsErr } = await supabase
-      .from("rinnovi_items")
-      .select(`
-        *,
-        client:clients (
-          id, nome, cognome, telefono, email, data_nascita, stato, data_inizio, data_scadenza, ultimo_accesso, accessi_effettuati, pacchetto_originale, disciplina, escluso_rinnovi
-        )
-      `)
-      .eq("mese_riferimento", mese)
-      .order("scadenza_originaria", { ascending: true });
+    // 2. Fetch all rinnovi_items for this month + explicit profile assignments
+    const [{ data: items, error: itemsErr }, assignmentsMap] = await Promise.all([
+      supabase
+        .from("rinnovi_items")
+        .select(`
+          *,
+          client:clients (
+            id, nome, cognome, telefono, email, data_nascita, stato, data_inizio, data_scadenza, ultimo_accesso, accessi_effettuati, pacchetto_originale, disciplina, escluso_rinnovi
+          )
+        `)
+        .eq("mese_riferimento", mese)
+        .order("scadenza_originaria", { ascending: true }),
+      loadRinnoviAssignments(getWorkspaceAdminClient()),
+    ]);
 
     if (itemsErr) throw itemsErr;
 
@@ -444,9 +448,14 @@ export async function GET(req: Request) {
       const contattato = !!it.contattato || presoApp || !!esito;
       const dataConsulenza = (it.consulenza_fatta && it.data_consulenza) ? it.data_consulenza : (agenda?.entry_date || it.data_consulenza || null);
 
+      const explicitAssign = assignmentsMap[String(it.id)] || null;
+
       return {
         ...it,
         escluso: !!it.escluso,
+        assigned_owner_key: explicitAssign?.ownerKey || null,
+        assigned_owner_name: explicitAssign?.ownerName || null,
+        assigned_consulente_id: explicitAssign?.consulenteId || null,
         data_consulenza: dataConsulenza,
         contattato,
         preso_appuntamento: presoApp,
