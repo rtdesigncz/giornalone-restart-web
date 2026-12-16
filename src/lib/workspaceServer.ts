@@ -646,8 +646,10 @@ export function computeBoardHealth(
     if (isMissingAgenda || isExpiredRinnovo) missingOutcome++;
 
     if (t.columnId === "todo") {
-      // Match today's /tasks "Da fare" column: today's tasks + carried-forward past tasks
-      if (t.dueDate && t.dueDate <= todayISO) todoToday++;
+      // Match today's /tasks "Da fare" column: today's tasks + carried-forward past tasks + undated high-priority manual tasks
+      const isUndatedHighManual =
+        t.sourceType === "manual" && t.priority === "high" && !t.dueDate;
+      if ((t.dueDate && t.dueDate <= todayISO) || isUndatedHighManual) todoToday++;
     } else if (t.columnId === "recall") {
       if (t.dueDate && t.dueDate <= todayISO) {
         recall++;

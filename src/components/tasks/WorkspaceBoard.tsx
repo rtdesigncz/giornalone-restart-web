@@ -1516,6 +1516,8 @@ export default function WorkspaceBoard() {
       return list.filter((t) => {
         if (t.dueDate === todayISO) return true;
         if (t.dueDate && t.dueDate < todayISO && t.columnId !== "done") return true;
+        if (t.sourceType === "manual" && t.priority === "high" && !t.dueDate && t.columnId !== "done")
+          return true;
         return false;
       }).length;
     }
@@ -1544,12 +1546,18 @@ export default function WorkspaceBoard() {
           if (viewScope === "day") {
             if (selectedDate === todayISO) {
               // On TODAY: show today's cards + carry forward ALL open pending items from past days
-              // (future-dated items stay on their future day, matching Dashboard summary 1-to-1!)
+              // + undated high-priority manual tasks so they are always visible at the top!
               const isTodayCard = t.dueDate === todayISO;
               const isCarryForwardPending = Boolean(
                 t.dueDate && t.dueDate < todayISO && t.columnId !== "done"
               );
-              if (!isTodayCard && !isCarryForwardPending) return false;
+              const isUndatedHighManual = Boolean(
+                t.sourceType === "manual" &&
+                  t.priority === "high" &&
+                  !t.dueDate &&
+                  t.columnId !== "done"
+              );
+              if (!isTodayCard && !isCarryForwardPending && !isUndatedHighManual) return false;
             } else {
               if (t.dueDate !== selectedDate) return false;
             }
@@ -1570,17 +1578,24 @@ export default function WorkspaceBoard() {
       })
       .sort((a, b) => {
         if (a.columnId === b.columnId) {
-          // 1. Missing-outcome / expired red alerts always at the very top
+          // 1. High-priority manual tasks ALWAYS at the very top of their column
+          const aHighManual =
+            a.sourceType === "manual" && a.priority === "high" && a.columnId !== "done" ? 0 : 1;
+          const bHighManual =
+            b.sourceType === "manual" && b.priority === "high" && b.columnId !== "done" ? 0 : 1;
+          if (aHighManual !== bHighManual) return aHighManual - bHighManual;
+
+          // 2. Missing-outcome / expired red alerts right after
           const aMissing = isTaskMissingOutcome(a, todayISO, nowHHMM) ? 0 : 1;
           const bMissing = isTaskMissingOutcome(b, todayISO, nowHHMM) ? 0 : 1;
           if (aMissing !== bMissing) return aMissing - bMissing;
 
-          // 2. Priority ordering: Alta (0) -> Normale (1) -> Bassa (2)
+          // 3. Priority ordering: Alta (0) -> Normale (1) -> Bassa (2)
           const prioA = PRIORITY_RANK[a.priority || "normal"] ?? 1;
           const prioB = PRIORITY_RANK[b.priority || "normal"] ?? 1;
           if (prioA !== prioB) return prioA - prioB;
 
-          // 3. Chronological ordering (date + time)
+          // 4. Chronological ordering (date + time)
           const dateA = `${a.dueDate || "9999-99-99"} ${a.dueTime || "99:99"}`;
           const dateB = `${b.dueDate || "9999-99-99"} ${b.dueTime || "99:99"}`;
           const dtDiff = dateA.localeCompare(dateB);
