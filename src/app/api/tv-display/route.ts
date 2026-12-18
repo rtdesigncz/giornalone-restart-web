@@ -8,6 +8,7 @@ import { TvClockPosition, TvFitMode, TvSlide, extractYouTubeId } from "@/lib/tvD
 import {
   ASSETS_DIR,
   BUCKET_NAME,
+  deleteTvTemplate,
   ensureBucket,
   getAdminClient,
   getTvOnlineStatus,
@@ -16,9 +17,11 @@ import {
   normalizeFrame,
   normalizeTicker,
   readTvConfig,
+  readTvTemplates,
   recordTvHeartbeat,
   restoreTvConfigBackup,
   sanitizeFilename,
+  saveTvTemplate,
   writeTvConfig,
 } from "@/lib/tvDisplayServer";
 
@@ -34,11 +37,14 @@ export async function GET(req: NextRequest) {
     const mode = req.nextUrl.searchParams.get("mode") === "lite" ? "lite" : "tv";
     const includeStatus = req.nextUrl.searchParams.get("includeStatus") === "1";
     const includeBackups = req.nextUrl.searchParams.get("includeBackups") === "1" && isAuthed(req);
+    const includeTemplates =
+      req.nextUrl.searchParams.get("includeTemplates") === "1" && isAuthed(req);
 
-    const [config, onlineStatus, backups] = await Promise.all([
+    const [config, onlineStatus, backups, templates] = await Promise.all([
       readTvConfig(supabase),
       includeStatus ? getTvOnlineStatus(supabase) : Promise.resolve(undefined),
       includeBackups ? listTvConfigBackups(supabase, 15) : Promise.resolve(undefined),
+      includeTemplates ? readTvTemplates(supabase) : Promise.resolve(undefined),
       tvId ? recordTvHeartbeat(supabase, tvId, mode) : Promise.resolve(),
     ]);
 
@@ -50,6 +56,7 @@ export async function GET(req: NextRequest) {
         buildId,
         ...(includeStatus ? { onlineStatus } : {}),
         ...(includeBackups ? { backups } : {}),
+        ...(includeTemplates ? { templates } : {}),
       },
       {
         status: 200,
@@ -324,6 +331,61 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, config: restored });
     }
 
+    if (action === "save-template") {
+      const name = String(body?.name || "").trim();
+      if (!name) {
+        return NextResponse.json({ error: "Inserisci un nome per il template" }, { status: 400 });
+      }
+      const config = await readTvConfig(supabase);
+      const res = await saveTvTemplate(supabase, {
+        id: body?.id ? String(body.id) : null,
+        name,
+        fitMode: body?.fitMode === "cover" || body?.fitMode === "contain" ? body.fitMode : config.fitMode,
+        showClock: body?.showClock !== undefined ? Boolean(body.showClock) : config.showClock,
+        clockPosition: (body?.clockPosition || config.clockPosition) as TvClockPosition,
+        brandLogo: body?.brandLogo ? normalizeBrandLogo(body.brandLogo) : config.brandLogo,
+        ticker: body?.ticker ? normalizeTicker(body.ticker) : config.ticker,
+        frame: body?.frame
+          ? normalizeFrame(body.frame, Boolean(body?.ticker?.enabled ?? config.ticker.enabled))
+          : config.frame,
+      });
+      return NextResponse.json({ ok: true, ...res });
+    }
+
+    if (action === "delete-template") {
+      const id = String(body?.id || "").trim();
+      if (!id) {
+        return NextResponse.json({ error: "ID template mancante" }, { status: 400 });
+      }
+      const templates = await deleteTvTemplate(supabase, id);
+      return NextResponse.json({ ok: true, templates });
+    }
+
+    if (action === "apply-template") {
+      const id = String(body?.id || "").trim();
+      if (!id) {
+        return NextResponse.json({ error: "ID template mancante" }, { status: 400 });
+      }
+      const [config, templates] = await Promise.all([
+        readTvConfig(supabase),
+        readTvTemplates(supabase),
+      ]);
+      const tpl = templates.find((t) => t.id === id);
+      if (!tpl) {
+        return NextResponse.json({ error: "Template non trovato" }, { status: 404 });
+      }
+      const saved = await writeTvConfig(supabase, {
+        ...config,
+        fitMode: tpl.fitMode,
+        showClock: tpl.showClock,
+        clockPosition: tpl.clockPosition,
+        brandLogo: tpl.brandLogo,
+        ticker: tpl.ticker,
+        frame: tpl.frame,
+      });
+      return NextResponse.json({ ok: true, config: saved });
+    }
+
     return NextResponse.json({ error: "Azione non valida" }, { status: 400 });
   } catch (err: any) {
     console.error("POST /api/tv-display error:", err);
@@ -460,18 +522,32 @@ export async function PATCH(req: NextRequest) {
         ? normalizeFrame({ ...config.frame, ...body.frame }, nextTicker.enabled)
         : config.frame;
 
-    // Clean up any removed slot image files from Storage automatically
+    // Clean up any removed slot image files from Storage ONLY if not referenced by any saved Template
     const prevSlotPaths = new Set(
       (config.frame.slots || []).map((s) => s.imagePath).filter(Boolean) as string[]
     );
     const nextSlotPaths = new Set(
       (nextFrame.slots || []).map((s) => s.imagePath).filter(Boolean) as string[]
     );
-    const orphanSlotPaths = Array.from(prevSlotPaths).filter(
+    const candidateOrphans = Array.from(prevSlotPaths).filter(
       (p) => !nextSlotPaths.has(p) && p.startsWith(`${ASSETS_DIR}/`)
     );
-    if (orphanSlotPaths.length > 0) {
-      supabase.storage.from(BUCKET_NAME).remove(orphanSlotPaths).catch(() => {});
+    if (candidateOrphans.length > 0) {
+      try {
+        const templates = await readTvTemplates(supabase);
+        const templateProtectedPaths = new Set<string>();
+        for (const tpl of templates) {
+          for (const sl of tpl.frame.slots || []) {
+            if (sl.imagePath) templateProtectedPaths.add(sl.imagePath);
+          }
+        }
+        const safeOrphans = candidateOrphans.filter((p) => !templateProtectedPaths.has(p));
+        if (safeOrphans.length > 0) {
+          supabase.storage.from(BUCKET_NAME).remove(safeOrphans).catch(() => {});
+        }
+      } catch {
+        // If templates can't be read, never delete assets blindly
+      }
     }
 
     const saved = await writeTvConfig(supabase, {

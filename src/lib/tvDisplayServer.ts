@@ -15,11 +15,13 @@ import {
   TvFitMode,
   TvFrameConfig,
   TvLayoutMode,
+  TvLayoutTemplate,
   TvOnlineStatus,
   TvSlide,
   TvSlotSize,
   TvTickerBadgeIcon,
   TvTickerConfig,
+  getSlotHeightWeight,
 } from "./tvDisplay";
 
 const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -27,6 +29,7 @@ const SB_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 
 export const BUCKET_NAME = "tv-display";
 export const CONFIGS_DIR = "configs";
+export const TEMPLATES_DIR = "templates";
 export const ASSETS_DIR = "assets";
 export const HEARTBEATS_DIR = "heartbeats";
 export const LEGACY_CONFIG_PATH = "config.json";
@@ -181,15 +184,40 @@ function normalizeSlide(raw: any): TvSlide {
 export function normalizeSlot(raw: any): TvColumnSlot {
   const rawType = String(raw?.type || "text") as TvColumnSlotType;
   const rawSize = String(raw?.size || "md") as TvSlotSize;
+  const size: TvSlotSize = VALID_SLOT_SIZES.has(rawSize) ? rawSize : "md";
+  const rawWeight = Number(raw?.heightWeight);
+  const heightWeight =
+    raw?.heightWeight !== undefined && raw?.heightWeight !== null && Number.isFinite(rawWeight) && rawWeight > 0
+      ? Math.max(5, Math.min(100, Math.round(rawWeight)))
+      : getSlotHeightWeight({ size });
+
+  const rawTitleSize = Number(raw?.titleSizePx);
+  const rawSubtitleSize = Number(raw?.subtitleSizePx);
+  const rawRadius = Number(raw?.borderRadiusPx);
+
   return {
     id: String(raw?.id || crypto.randomUUID()),
     type: VALID_SLOT_TYPES.has(rawType) ? rawType : "text",
-    size: VALID_SLOT_SIZES.has(rawSize) ? rawSize : "md",
+    size,
+    heightWeight,
+    rowGroup: typeof raw?.rowGroup === "string" && raw.rowGroup.trim() ? raw.rowGroup.trim() : null,
     bgColor: safeOptionalHex(raw?.bgColor),
     textColor: safeOptionalHex(raw?.textColor),
+    borderRadiusPx:
+      raw?.borderRadiusPx !== undefined && raw?.borderRadiusPx !== null && Number.isFinite(rawRadius)
+        ? Math.max(0, Math.min(32, Math.round(rawRadius)))
+        : 16,
     title: typeof raw?.title === "string" ? raw.title : "",
     subtitle: typeof raw?.subtitle === "string" ? raw.subtitle : "",
-    align: raw?.align === "left" ? "left" : "center",
+    titleSizePx:
+      raw?.titleSizePx !== undefined && raw?.titleSizePx !== null && Number.isFinite(rawTitleSize)
+        ? Math.max(14, Math.min(56, Math.round(rawTitleSize)))
+        : 24,
+    subtitleSizePx:
+      raw?.subtitleSizePx !== undefined && raw?.subtitleSizePx !== null && Number.isFinite(rawSubtitleSize)
+        ? Math.max(10, Math.min(34, Math.round(rawSubtitleSize)))
+        : 15,
+    align: raw?.align === "left" ? "left" : raw?.align === "right" ? "right" : "center",
     imageUrl: typeof raw?.imageUrl === "string" && raw.imageUrl.trim() ? raw.imageUrl.trim() : null,
     imagePath:
       typeof raw?.imagePath === "string" && raw.imagePath.trim() ? raw.imagePath.trim() : null,
@@ -197,6 +225,7 @@ export function normalizeSlot(raw: any): TvColumnSlot {
       0,
       Math.min(48, Math.round(Number(raw?.imagePaddingPx ?? 6) || 0))
     ),
+    imageFit: raw?.imageFit === "cover" ? "cover" : "contain",
     qrUrl: typeof raw?.qrUrl === "string" ? raw.qrUrl : "",
     qrLabel: typeof raw?.qrLabel === "string" ? raw.qrLabel : "",
     qrLayout: raw?.qrLayout === "vertical" ? "vertical" : "horizontal",
@@ -311,14 +340,40 @@ export function normalizeFrame(raw: any, tickerEnabledFallback = false): TvFrame
     }
   }
 
+  const sizePercent = Math.max(
+    15,
+    Math.min(36, Math.round(Number(raw?.sizePercent) || DEFAULT_TV_FRAME.sizePercent))
+  );
+  const rawBarH = Number(raw?.barHeightPercent);
+  const barHeightPercent =
+    raw?.barHeightPercent !== undefined && raw?.barHeightPercent !== null && Number.isFinite(rawBarH)
+      ? Math.max(8, Math.min(28, Math.round(rawBarH)))
+      : sizePercent;
+  const rawColPad = Number(raw?.columnPaddingPx);
+  const columnPaddingPx =
+    raw?.columnPaddingPx !== undefined && raw?.columnPaddingPx !== null && Number.isFinite(rawColPad)
+      ? Math.max(0, Math.min(32, Math.round(rawColPad)))
+      : 14;
+  const rawSlotGap = Number(raw?.slotGapPx);
+  const slotGapPx =
+    raw?.slotGapPx !== undefined && raw?.slotGapPx !== null && Number.isFinite(rawSlotGap)
+      ? Math.max(0, Math.min(28, Math.round(rawSlotGap)))
+      : 12;
+  const rawLogoIdx = Number(raw?.logoIndex);
+  const logoIndex =
+    raw?.logoIndex !== undefined && raw?.logoIndex !== null && Number.isFinite(rawLogoIdx)
+      ? Math.max(0, Math.min(20, Math.round(rawLogoIdx)))
+      : 0;
+
   return {
     mode,
     sidePosition: raw?.sidePosition === "right" ? "right" : "left",
     barPosition: raw?.barPosition === "top" ? "top" : "bottom",
-    sizePercent: Math.max(
-      16,
-      Math.min(30, Math.round(Number(raw?.sizePercent) || DEFAULT_TV_FRAME.sizePercent))
-    ),
+    sizePercent,
+    barHeightPercent,
+    columnPaddingPx,
+    slotGapPx,
+    logoIndex,
     bgColor: safeHex(raw?.bgColor, DEFAULT_TV_FRAME.bgColor),
     textColor: safeHex(raw?.textColor, DEFAULT_TV_FRAME.textColor),
     accentColor: safeHex(raw?.accentColor, DEFAULT_TV_FRAME.accentColor),
@@ -549,6 +604,156 @@ export async function writeTvConfig(
   }
 
   return next;
+}
+
+// ============================================================
+// User-Created Custom Layout Templates (stored versioned in templates/)
+// ============================================================
+
+function normalizeTemplate(raw: any): TvLayoutTemplate {
+  const ticker = normalizeTicker(raw?.ticker);
+  const frame = normalizeFrame(raw?.frame, ticker.enabled);
+  const brandLogo = normalizeBrandLogo(raw?.brandLogo, raw?.frame);
+  const rawClockPos = String(raw?.clockPosition || "top-right") as TvClockPosition;
+  const clockPosition: TvClockPosition = VALID_CLOCK_POSITIONS.has(rawClockPos)
+    ? rawClockPos
+    : "top-right";
+
+  return {
+    id: String(raw?.id || crypto.randomUUID()),
+    name: String(raw?.name || "Template").trim().slice(0, 60) || "Template",
+    createdAt: typeof raw?.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
+    updatedAt: typeof raw?.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+    fitMode: raw?.fitMode === "cover" ? "cover" : "contain",
+    showClock: Boolean(raw?.showClock),
+    clockPosition,
+    brandLogo,
+    ticker,
+    frame,
+  };
+}
+
+export async function readTvTemplates(
+  supabase: ReturnType<typeof getAdminClient>
+): Promise<TvLayoutTemplate[]> {
+  await ensureBucket(supabase);
+  const { data: files, error: listErr } = await supabase.storage
+    .from(BUCKET_NAME)
+    .list(TEMPLATES_DIR, { limit: 100, sortBy: { column: "name", order: "desc" } });
+
+  if (listErr) {
+    throw new Error(`Impossibile leggere i template TV: ${listErr.message || listErr}`);
+  }
+
+  const sorted = (files || [])
+    .filter((f) => f.name && f.name.endsWith(".json"))
+    .sort((a, b) => b.name.localeCompare(a.name));
+
+  if (sorted.length === 0) return [];
+
+  for (const f of sorted.slice(0, 10)) {
+    try {
+      const { data, error } = await supabase.storage
+        .from(BUCKET_NAME)
+        .download(`${TEMPLATES_DIR}/${f.name}`);
+      if (error || !data) continue;
+      const parsed = JSON.parse(await data.text());
+      const arr = Array.isArray(parsed?.templates)
+        ? parsed.templates
+        : Array.isArray(parsed)
+          ? parsed
+          : [];
+      return arr.map(normalizeTemplate);
+    } catch {
+      // try previous snapshot
+    }
+  }
+
+  throw new Error("Errore lettura file template TV (operazione annullata per sicurezza)");
+}
+
+async function writeTvTemplatesList(
+  supabase: ReturnType<typeof getAdminClient>,
+  templates: TvLayoutTemplate[]
+): Promise<TvLayoutTemplate[]> {
+  await ensureBucket(supabase);
+  const clean = templates.map(normalizeTemplate);
+  const stamp = String(Date.now()).padStart(15, "0");
+  const rand = crypto.randomBytes(4).toString("hex");
+  const newPath = `${TEMPLATES_DIR}/${stamp}_${rand}.json`;
+
+  const payload = Buffer.from(
+    JSON.stringify({ updatedAt: new Date().toISOString(), templates: clean }, null, 2),
+    "utf-8"
+  );
+  const { error } = await supabase.storage.from(BUCKET_NAME).upload(newPath, payload, {
+    contentType: "application/json",
+    upsert: false,
+    cacheControl: "0",
+  });
+  if (error) throw error;
+
+  try {
+    const { data: oldFiles } = await supabase.storage
+      .from(BUCKET_NAME)
+      .list(TEMPLATES_DIR, { limit: 100 });
+    const sorted = (oldFiles || [])
+      .filter((f) => f.name && f.name.endsWith(".json"))
+      .sort((a, b) => b.name.localeCompare(a.name));
+    const toRemove = sorted
+      .slice(15)
+      .map((f) => `${TEMPLATES_DIR}/${f.name}`)
+      .filter((p) => p !== newPath);
+    if (toRemove.length > 0) {
+      await supabase.storage.from(BUCKET_NAME).remove(toRemove);
+    }
+  } catch {
+    // best-effort prune
+  }
+
+  return clean;
+}
+
+export async function saveTvTemplate(
+  supabase: ReturnType<typeof getAdminClient>,
+  input: {
+    id?: string | null;
+    name: string;
+    fitMode: TvFitMode;
+    showClock: boolean;
+    clockPosition: TvClockPosition;
+    brandLogo: TvBrandLogoConfig;
+    ticker: TvTickerConfig;
+    frame: TvFrameConfig;
+  }
+): Promise<{ template: TvLayoutTemplate; templates: TvLayoutTemplate[] }> {
+  const existing = await readTvTemplates(supabase);
+  const nowIso = new Date().toISOString();
+  const targetId = input.id ? String(input.id).trim() : "";
+  const prev = targetId ? existing.find((t) => t.id === targetId) : null;
+
+  const tpl = normalizeTemplate({
+    ...input,
+    id: prev ? prev.id : crypto.randomUUID(),
+    createdAt: prev ? prev.createdAt : nowIso,
+    updatedAt: nowIso,
+  });
+
+  const nextList = prev
+    ? existing.map((t) => (t.id === prev.id ? tpl : t))
+    : [tpl, ...existing];
+
+  const saved = await writeTvTemplatesList(supabase, nextList);
+  return { template: tpl, templates: saved };
+}
+
+export async function deleteTvTemplate(
+  supabase: ReturnType<typeof getAdminClient>,
+  id: string
+): Promise<TvLayoutTemplate[]> {
+  const existing = await readTvTemplates(supabase);
+  const nextList = existing.filter((t) => t.id !== id);
+  return writeTvTemplatesList(supabase, nextList);
 }
 
 export async function recordTvHeartbeat(

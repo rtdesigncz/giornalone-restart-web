@@ -69,25 +69,44 @@ export interface TvBrandLogoConfig {
 export interface TvColumnSlot {
   id: string;
   type: TvColumnSlotType;
-  size: TvSlotSize; // vertical flex weight: sm=1, md=2, lg=3
+  size: TvSlotSize; // legacy fallback: sm=15, md=30, lg=45
+  heightWeight?: number; // precise proportional height weight (5..100) dragged via handle
+  rowGroup?: string | null; // pair two adjacent slots side-by-side when sharing same rowGroup
   bgColor?: string | null; // optional card background inside column
   textColor?: string | null;
+  borderRadiusPx?: number; // 0..32 (default 16)
 
   // Text slot fields
   title?: string;
   subtitle?: string;
-  align?: "center" | "left";
+  titleSizePx?: number; // 14..56 (default 24)
+  subtitleSizePx?: number; // 10..34 (default 15)
+  align?: "center" | "left" | "right";
 
   // Image slot fields
   imageUrl?: string | null;
   imagePath?: string | null;
   imagePaddingPx?: number;
+  imageFit?: "contain" | "cover";
 
   // QR slot fields
   qrUrl?: string;
   qrLabel?: string;
   qrLayout?: "horizontal" | "vertical";
   qrFollowActiveSlide?: boolean; // if true, shows active slide's QR when available
+}
+
+export interface TvLayoutTemplate {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  fitMode: TvFitMode;
+  showClock: boolean;
+  clockPosition: TvClockPosition;
+  brandLogo: TvBrandLogoConfig;
+  ticker: TvTickerConfig;
+  frame: TvFrameConfig;
 }
 
 export interface TvTickerConfig {
@@ -111,7 +130,11 @@ export interface TvFrameConfig {
   mode: TvLayoutMode;
   sidePosition: TvSidePosition;
   barPosition: TvBarPosition;
-  sizePercent: number; // 18..28
+  sizePercent: number; // 15..36 (side column width %)
+  barHeightPercent?: number; // 8..28 (notice bar height %, defaults to sizePercent)
+  columnPaddingPx?: number; // 0..32 (outer column padding)
+  slotGapPx?: number; // 0..28 (gap between column slots)
+  logoIndex?: number; // 0 = top of column, or any position among slot rows
   bgColor: string;
   textColor: string;
   accentColor: string;
@@ -126,7 +149,7 @@ export interface TvFrameConfig {
   sideQrUrl: string;
   sideQrLabel: string;
 
-  // Variable modular column slots (displayed below the top Logo in L-frame mode)
+  // Variable modular column slots (displayed in L-frame column alongside the Logo)
   slots: TvColumnSlot[];
 }
 
@@ -184,6 +207,10 @@ export const DEFAULT_TV_FRAME: TvFrameConfig = {
   sidePosition: "left",
   barPosition: "bottom",
   sizePercent: 22,
+  barHeightPercent: 18,
+  columnPaddingPx: 14,
+  slotGapPx: 12,
+  logoIndex: 0,
   bgColor: "#0f172a",
   textColor: "#ffffff",
   accentColor: "#21b5ba",
@@ -197,6 +224,51 @@ export const DEFAULT_TV_FRAME: TvFrameConfig = {
   sideQrLabel: "",
   slots: [],
 };
+
+export function getSlotHeightWeight(slot: Pick<TvColumnSlot, "size" | "heightWeight">): number {
+  if (typeof slot.heightWeight === "number" && Number.isFinite(slot.heightWeight) && slot.heightWeight > 0) {
+    return Math.max(5, Math.min(100, Math.round(slot.heightWeight)));
+  }
+  if (slot.size === "sm") return 15;
+  if (slot.size === "lg") return 45;
+  return 30;
+}
+
+export interface TvColumnSlotRow {
+  key: string;
+  slots: TvColumnSlot[];
+  weight: number;
+}
+
+/**
+ * Groups consecutive slots that share the same non-empty `rowGroup` into 2-up horizontal rows.
+ * All other slots occupy a single full-width row.
+ */
+export function groupSlotsIntoRows(slots: TvColumnSlot[]): TvColumnSlotRow[] {
+  const rows: TvColumnSlotRow[] = [];
+  let i = 0;
+  while (i < slots.length) {
+    const curr = slots[i];
+    const next = slots[i + 1];
+    if (curr.rowGroup && next && next.rowGroup === curr.rowGroup) {
+      const w = Math.max(getSlotHeightWeight(curr), getSlotHeightWeight(next));
+      rows.push({
+        key: `pair_${curr.id}_${next.id}`,
+        slots: [curr, next],
+        weight: w,
+      });
+      i += 2;
+    } else {
+      rows.push({
+        key: curr.id,
+        slots: [curr],
+        weight: getSlotHeightWeight(curr),
+      });
+      i += 1;
+    }
+  }
+  return rows;
+}
 
 export const DEFAULT_TV_CONFIG: TvDisplayConfig = {
   intervalSeconds: 10,

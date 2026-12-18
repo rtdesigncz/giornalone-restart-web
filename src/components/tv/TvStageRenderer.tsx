@@ -18,10 +18,11 @@ import {
   TvDisplayConfig,
   TvQrPosition,
   TvSlide,
-  TvSlotSize,
   TvTickerBadgeIcon,
   getSlideType,
+  getSlotHeightWeight,
   getYouTubeThumbnail,
+  groupSlotsIntoRows,
 } from "@/lib/tvDisplay";
 import TvQrBadge from "./TvQrBadge";
 
@@ -91,10 +92,9 @@ function formatClockIT(date: Date): { time: string; day: string } {
   }
 }
 
-function slotFlexWeight(size: TvSlotSize): number {
-  if (size === "sm") return 1;
-  if (size === "lg") return 3;
-  return 2;
+function scalePreviewPx(px: number, isPreview: boolean, minPreview = 6): number {
+  if (!isPreview) return px;
+  return Math.max(minPreview, Math.round(px * 0.36));
 }
 
 function cornerPositionClass(pos: TvClockPosition | TvQrPosition, isPreview: boolean): string {
@@ -530,47 +530,47 @@ export default function TvStageRenderer({
   };
 
   // Render a single modular column slot (Text / Image / QR / Clock)
-  const renderColumnSlot = (slot: TvColumnSlot) => {
-    const flexGrow = slotFlexWeight(slot.size);
+  const renderColumnSlot = (slot: TvColumnSlot, inPairedRow = false, fillParent = false) => {
+    const flexGrow = fillParent ? 1 : getSlotHeightWeight(slot);
     const hasCustomBg = Boolean(slot.bgColor);
     const slotTextColor = slot.textColor || frame?.textColor || "#ffffff";
-
     const isQrSlot = slot.type === "qr";
+    const radiusPx = scalePreviewPx(slot.borderRadiusPx ?? 16, isPreview, 3);
+    const titlePx = scalePreviewPx(slot.titleSizePx ?? (inPairedRow ? 19 : 24), isPreview, 7);
+    const subtitlePx = scalePreviewPx(slot.subtitleSizePx ?? (inPairedRow ? 13 : 15), isPreview, 6);
+    const alignClass =
+      slot.align === "left" ? "text-left" : slot.align === "right" ? "text-right" : "text-center";
+    const imgFitClass = slot.imageFit === "cover" ? "object-cover w-full h-full" : "max-w-full max-h-full object-contain";
 
     return (
       <div
         key={slot.id}
         style={{
-          flexGrow,
-          flexBasis: 0,
+          ...(fillParent ? { flex: "1 1 0%" } : { flexGrow, flexBasis: 0 }),
           backgroundColor: slot.bgColor || "transparent",
           color: slotTextColor,
+          borderRadius: `${radiusPx}px`,
         }}
-        className={`w-full min-h-0 overflow-hidden flex flex-col items-center justify-center ${
+        className={`w-full h-full min-h-0 min-w-0 overflow-hidden flex flex-col items-center justify-center ${
           hasCustomBg
             ? isPreview
-              ? "rounded-lg p-1.5"
-              : isQrSlot
-                ? "rounded-2xl p-3"
-                : "rounded-2xl p-4"
+              ? "p-1.5"
+              : isQrSlot || inPairedRow
+                ? "p-2.5"
+                : "p-4"
             : isPreview
               ? "px-1 py-0.5"
-              : isQrSlot
-                ? "px-2 py-1.5"
-                : "px-4 py-2"
+              : isQrSlot || inPairedRow
+                ? "px-2 py-1"
+                : "px-3 py-1.5"
         }`}
       >
         {slot.type === "text" && (
-          <div
-            className={`w-full ${
-              slot.align === "left" ? "text-left" : "text-center"
-            } overflow-hidden`}
-          >
+          <div className={`w-full ${alignClass} overflow-hidden`}>
             {slot.title?.trim() && (
               <div
-                className={`font-black leading-tight tracking-tight break-words ${
-                  isPreview ? "text-[10px]" : "text-xl xl:text-2xl"
-                }`}
+                className="font-black leading-tight tracking-tight break-words"
+                style={{ fontSize: `${titlePx}px` }}
               >
                 {slot.title.trim()}
               </div>
@@ -578,8 +578,9 @@ export default function TvStageRenderer({
             {slot.subtitle?.trim() && (
               <div
                 className={`font-semibold opacity-85 leading-snug break-words ${
-                  isPreview ? "text-[8px] mt-0.5" : "text-sm xl:text-base mt-1.5"
+                  isPreview ? "mt-0.5" : "mt-1.5"
                 }`}
+                style={{ fontSize: `${subtitlePx}px` }}
               >
                 {slot.subtitle.trim()}
               </div>
@@ -603,7 +604,8 @@ export default function TvStageRenderer({
               <img
                 src={slot.imageUrl}
                 alt="Immagine slot"
-                className="max-w-full max-h-full object-contain block"
+                className={`${imgFitClass} block`}
+                style={{ borderRadius: slot.imageFit === "cover" ? `${Math.max(0, radiusPx - 2)}px` : undefined }}
                 draggable={false}
               />
             </div>
@@ -627,13 +629,13 @@ export default function TvStageRenderer({
           }
 
           const qrVariant =
-            slot.qrLayout === "vertical" ? "slot-vertical" : "slot-horizontal";
+            inPairedRow || slot.qrLayout === "vertical" ? "slot-vertical" : "slot-horizontal";
 
           return (
             <TvQrBadge
               url={effectiveUrl}
               label={effectiveLabel}
-              size={140}
+              size={inPairedRow ? 105 : 140}
               compact={isPreview}
               variant={qrVariant}
             />
@@ -645,17 +647,21 @@ export default function TvStageRenderer({
             <div
               className={`font-black tabular-nums leading-none ${
                 isPreview
-                  ? "text-xs"
-                  : slot.size === "lg"
-                    ? "text-4xl xl:text-5xl"
-                    : "text-3xl xl:text-4xl"
+                  ? inPairedRow
+                    ? "text-[10px]"
+                    : "text-xs"
+                  : inPairedRow
+                    ? "text-2xl xl:text-3xl"
+                    : getSlotHeightWeight(slot) >= 35
+                      ? "text-4xl xl:text-5xl"
+                      : "text-3xl xl:text-4xl"
               }`}
             >
               {clockData.time}
             </div>
             <div
               className={`font-bold uppercase tracking-wider opacity-80 ${
-                isPreview ? "text-[7px] mt-0.5" : "text-xs xl:text-sm mt-1.5"
+                isPreview ? "text-[7px] mt-0.5" : inPairedRow ? "text-[10px] mt-1" : "text-xs xl:text-sm mt-1.5"
               }`}
             >
               {clockData.day}
@@ -666,15 +672,20 @@ export default function TvStageRenderer({
     );
   };
 
-  // --- MODE 3: L-FRAME (Full-height column with TOP LOGO + Variable Slots | Exact 16:9 Media + Bar) ---
+  // --- MODE 3: L-FRAME (Full-height column with Movable LOGO + Variable/Paired Slots | Media + Bar) ---
   if (layoutMode === "l-frame") {
-    const s = Math.max(16, Math.min(30, frame?.sizePercent || 22));
-    const m = 100 - s;
+    const sideW = Math.max(15, Math.min(36, frame?.sizePercent || 22));
+    const mediaW = 100 - sideW;
+    const barH = Math.max(
+      8,
+      Math.min(28, frame?.barHeightPercent ?? frame?.sizePercent ?? 18)
+    );
+    const mediaH = 100 - barH;
     const sideLeft = frame?.sidePosition !== "right";
     const barBottom = frame?.barPosition !== "top";
 
-    const gridCols = sideLeft ? `${s}% ${m}%` : `${m}% ${s}%`;
-    const gridRows = barBottom ? `${m}% ${s}%` : `${s}% ${m}%`;
+    const gridCols = sideLeft ? `${sideW}% ${mediaW}%` : `${mediaW}% ${sideW}%`;
+    const gridRows = barBottom ? `${mediaH}% ${barH}%` : `${barH}% ${mediaH}%`;
 
     const sideCol = sideLeft ? 1 : 2;
     const mediaCol = sideLeft ? 2 : 1;
@@ -682,8 +693,57 @@ export default function TvStageRenderer({
     const barRow = barBottom ? 2 : 1;
 
     const slots = frame?.slots || [];
+    const slotRows = groupSlotsIntoRows(slots);
     const hasClockSlot = slots.some((sl) => sl.type === "clock");
     const hasFollowQrSlot = slots.some((sl) => sl.type === "qr" && sl.qrFollowActiveSlide);
+
+    const colPadPx = scalePreviewPx(frame?.columnPaddingPx ?? 14, isPreview, 3);
+    const slotGapPx = scalePreviewPx(frame?.slotGapPx ?? 12, isPreview, 3);
+    const clampedLogoIdx = Math.max(0, Math.min(slotRows.length, frame?.logoIndex ?? 0));
+
+    // Interleave Logo at logoIndex among slot rows so dragging Logo works identically on /tv!
+    const columnNodes: React.ReactNode[] = [];
+    const logoNode = logoUrl ? (
+      <div
+        key="__brand_logo__"
+        className="w-full shrink-0 flex items-center justify-center overflow-hidden"
+        style={{
+          height: `${logoHeightPct}%`,
+          padding: `${scaledLogoMargin}px`,
+        }}
+      >
+        <img
+          src={logoUrl}
+          alt="Logo"
+          className="max-w-full max-h-full object-contain block"
+          draggable={false}
+        />
+      </div>
+    ) : null;
+
+    if (logoNode && clampedLogoIdx === 0) {
+      columnNodes.push(logoNode);
+    }
+
+    slotRows.forEach((row, idx) => {
+      if (row.slots.length === 2) {
+        columnNodes.push(
+          <div
+            key={row.key}
+            style={{ flexGrow: row.weight, flexBasis: 0, gap: `${slotGapPx}px` }}
+            className="w-full min-h-0 flex flex-row overflow-hidden"
+          >
+            {row.slots.map((sl) => renderColumnSlot(sl, true, true))}
+          </div>
+        );
+      } else {
+        columnNodes.push(renderColumnSlot(row.slots[0], false, false));
+      }
+
+      if (logoNode && clampedLogoIdx === idx + 1) {
+        columnNodes.push(logoNode);
+      }
+    });
 
     return (
       <div
@@ -701,7 +761,7 @@ export default function TvStageRenderer({
           }
         `}</style>
 
-        {/* 1. MEDIA CELL (exact M% x M% => exact 16:9 ratio on 16:9 TVs!) */}
+        {/* 1. MEDIA CELL */}
         <div
           style={{ gridColumn: mediaCol, gridRow: mediaRow }}
           className="w-full h-full overflow-hidden relative bg-black"
@@ -709,75 +769,52 @@ export default function TvStageRenderer({
           {renderMediaCanvas(true, !hasFollowQrSlot)}
         </div>
 
-        {/* 2. FULL-HEIGHT SIDE COLUMN (S% x 100%): TOP PERSISTENT LOGO + MODULAR SLOTS */}
+        {/* 2. FULL-HEIGHT SIDE COLUMN: MOVABLE PERSISTENT LOGO + MODULAR/PAIRED SLOTS */}
         <div
           style={{
             gridColumn: sideCol,
             gridRow: "1 / 3",
             backgroundColor: frame?.bgColor || "#0f172a",
             color: frame?.textColor || "#ffffff",
+            padding: `${colPadPx}px`,
+            gap: `${slotGapPx}px`,
           }}
           className="w-full h-full overflow-hidden flex flex-col"
         >
-          {/* TOP LOGO (persistent, with configurable margin!) */}
-          {logoUrl && (
-            <div
-              className="w-full shrink-0 flex items-center justify-center overflow-hidden"
-              style={{
-                height: `${logoHeightPct}%`,
-                padding: `${scaledLogoMargin}px`,
-              }}
-            >
-              <img
-                src={logoUrl}
-                alt="Logo"
-                className="max-w-full max-h-full object-contain block"
-                draggable={false}
-              />
+          {columnNodes.length > 0 ? (
+            columnNodes
+          ) : isPreview ? (
+            <div className="flex-1 flex items-center justify-center text-center opacity-45 text-[8px] font-bold uppercase tracking-wider px-2 border border-dashed border-current rounded-lg">
+              Aggiungi slot alla colonna
             </div>
-          )}
+          ) : null}
 
-          {/* MODULAR VARIABLE SLOTS */}
-          <div
-            className={`flex-1 min-h-0 w-full flex flex-col overflow-hidden ${
-              isPreview ? "gap-1.5 px-1.5 pb-1.5" : "gap-3 px-4 pb-4"
-            } ${!logoUrl ? (isPreview ? "pt-1.5" : "pt-4") : ""}`}
-          >
-            {slots.length > 0 ? (
-              slots.map((slot) => renderColumnSlot(slot))
-            ) : isPreview ? (
-              <div className="flex-1 flex items-center justify-center text-center opacity-45 text-[8px] font-bold uppercase tracking-wider px-2 border border-dashed border-current rounded-lg">
-                Aggiungi slot alla colonna
-              </div>
-            ) : null}
-
-            {/* Fallback clock at bottom of column if user picked clockPosition="slot" without adding a clock slot yet */}
-            {config.showClock && clockPos === "slot" && !hasClockSlot && (
+          {/* Fallback clock at bottom of column if user picked clockPosition="slot" without adding a clock slot yet */}
+          {config.showClock && clockPos === "slot" && !hasClockSlot && (
+            <div
+              className={`shrink-0 text-center rounded-xl bg-black/15 ${
+                isPreview ? "py-1 px-1.5" : "py-3 px-3"
+              }`}
+            >
               <div
-                className={`shrink-0 text-center rounded-xl bg-black/15 ${
-                  isPreview ? "py-1 px-1.5" : "py-3 px-3"
+                className={`font-black tabular-nums leading-none ${
+                  isPreview ? "text-xs" : "text-3xl"
                 }`}
               >
-                <div
-                  className={`font-black tabular-nums leading-none ${
-                    isPreview ? "text-xs" : "text-3xl"
-                  }`}
-                >
-                  {clockData.time}
-                </div>
-                <div
-                  className={`font-bold uppercase tracking-wider opacity-80 ${
-                    isPreview ? "text-[7px] mt-0.5" : "text-xs mt-1"
-                  }`}
-                >
-                  {clockData.day}
-                </div>
+                {clockData.time}
               </div>
-            )}
-          </div>
+              <div
+                className={`font-bold uppercase tracking-wider opacity-80 ${
+                  isPreview ? "text-[7px] mt-0.5" : "text-xs mt-1"
+                }`}
+              >
+                {clockData.day}
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* 3. HORIZONTAL BAR CELL (M% x S%) */}
+        {/* 3. HORIZONTAL BAR CELL */}
         <div
           style={{ gridColumn: mediaCol, gridRow: barRow }}
           className="w-full h-full overflow-hidden"
@@ -791,6 +828,7 @@ export default function TvStageRenderer({
   // --- MODE 2: HORIZONTAL BAR ONLY (Non-overlapping! Image shrinks cleanly without distortion) ---
   if (layoutMode === "bar") {
     const barTop = frame?.barPosition === "top";
+    const barH = Math.max(8, Math.min(28, frame?.barHeightPercent ?? 12));
     return (
       <div
         className={`w-full h-full flex ${barTop ? "flex-col-reverse" : "flex-col"} overflow-hidden select-none`}
@@ -807,7 +845,7 @@ export default function TvStageRenderer({
           {renderMediaCanvas(true, true)}
         </div>
 
-        <div className="shrink-0 w-full" style={{ height: "12%" }}>
+        <div className="shrink-0 w-full" style={{ height: `${barH}%` }}>
           {renderHorizontalBar(false)}
         </div>
       </div>
