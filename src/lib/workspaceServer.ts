@@ -205,7 +205,11 @@ async function listLatestJsonInDir(
     limit: 50,
     sortBy: { column: "name", order: "desc" },
   });
-  if (error || !items || items.length === 0) return null;
+  // NEVER treat a transient Storage list error as "empty directory" (would risk overwriting existing boards!)
+  if (error) {
+    throw new Error(`Errore lettura storage (${dir}): ${error.message || error}`);
+  }
+  if (!items || items.length === 0) return null;
   const jsonFiles = items
     .filter((f) => f.name.endsWith(".json"))
     .map((f) => f.name)
@@ -215,6 +219,19 @@ async function listLatestJsonInDir(
     path: `${dir}/${jsonFiles[0]}`,
     files: jsonFiles.map((n) => `${dir}/${n}`),
   };
+}
+
+async function readJsonFromFallbackList<T>(
+  supabase: ReturnType<typeof getWorkspaceAdminClient>,
+  files: string[]
+): Promise<T> {
+  let lastErr: unknown = null;
+  for (const path of files.slice(0, 8)) {
+    const data = await readJsonFile<T>(supabase, path);
+    if (data !== null) return data;
+    lastErr = new Error(`Impossibile leggere ${path}`);
+  }
+  throw lastErr || new Error("Errore lettura file JSON workspace");
 }
 
 async function readJsonFile<T>(
@@ -440,8 +457,7 @@ export async function loadBoardRaw(
   const dir = `${BOARDS_DIR}/${sanitizeOwnerKeyForDir(ownerKey)}`;
   const latest = await listLatestJsonInDir(supabase, dir);
   if (!latest) return createEmptyBoard(ownerKey);
-  const parsed = await readJsonFile<WorkspaceBoardData>(supabase, latest.path);
-  if (!parsed) return createEmptyBoard(ownerKey);
+  const parsed = await readJsonFromFallbackList<WorkspaceBoardData>(supabase, latest.files);
 
   const tasks = Array.isArray(parsed.tasks)
     ? parsed.tasks.map((t) => ({
@@ -468,7 +484,7 @@ export async function saveBoardRaw(
     ...board,
     updatedAt: new Date().toISOString(),
   };
-  await writeVersionedJson(supabase, dir, stamped, 6);
+  await writeVersionedJson(supabase, dir, stamped, 15);
   return stamped;
 }
 

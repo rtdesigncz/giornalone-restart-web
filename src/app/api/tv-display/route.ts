@@ -11,11 +11,13 @@ import {
   ensureBucket,
   getAdminClient,
   getTvOnlineStatus,
+  listTvConfigBackups,
   normalizeBrandLogo,
   normalizeFrame,
   normalizeTicker,
   readTvConfig,
   recordTvHeartbeat,
+  restoreTvConfigBackup,
   sanitizeFilename,
   writeTvConfig,
 } from "@/lib/tvDisplayServer";
@@ -31,17 +33,24 @@ export async function GET(req: NextRequest) {
     const tvId = req.nextUrl.searchParams.get("tvId");
     const mode = req.nextUrl.searchParams.get("mode") === "lite" ? "lite" : "tv";
     const includeStatus = req.nextUrl.searchParams.get("includeStatus") === "1";
+    const includeBackups = req.nextUrl.searchParams.get("includeBackups") === "1" && isAuthed(req);
 
-    const [config, onlineStatus] = await Promise.all([
+    const [config, onlineStatus, backups] = await Promise.all([
       readTvConfig(supabase),
       includeStatus ? getTvOnlineStatus(supabase) : Promise.resolve(undefined),
+      includeBackups ? listTvConfigBackups(supabase, 15) : Promise.resolve(undefined),
       tvId ? recordTvHeartbeat(supabase, tvId, mode) : Promise.resolve(),
     ]);
 
     const buildId = process.env.VERCEL_GIT_COMMIT_SHA || "local";
 
     return NextResponse.json(
-      includeStatus ? { ...config, buildId, onlineStatus } : { ...config, buildId },
+      {
+        ...config,
+        buildId,
+        ...(includeStatus ? { onlineStatus } : {}),
+        ...(includeBackups ? { backups } : {}),
+      },
       {
         status: 200,
         headers: {
@@ -307,6 +316,12 @@ export async function POST(req: NextRequest) {
       });
 
       return NextResponse.json({ ok: true, slide: newSlide, config: saved });
+    }
+
+    if (action === "restore-backup") {
+      const fileName = String(body?.fileName || "").trim();
+      const restored = await restoreTvConfigBackup(supabase, fileName);
+      return NextResponse.json({ ok: true, config: restored });
     }
 
     return NextResponse.json({ error: "Azione non valida" }, { status: 400 });

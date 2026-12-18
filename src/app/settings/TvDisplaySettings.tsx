@@ -29,6 +29,8 @@ import {
   Megaphone,
   X,
   Plus,
+  History,
+  RotateCcw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -147,6 +149,21 @@ export default function TvDisplaySettings() {
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [origin, setOrigin] = useState<string>("");
 
+  // Automatic versioned backups (last 25 saves)
+  const [backupsOpen, setBackupsOpen] = useState(false);
+  const [loadingBackups, setLoadingBackups] = useState(false);
+  const [restoringBackup, setRestoringBackup] = useState<string | null>(null);
+  const [backups, setBackups] = useState<
+    {
+      name: string;
+      updatedAt: string;
+      slideCount: number;
+      layoutMode: string;
+      hasTicker: boolean;
+      hasLogo: boolean;
+    }[]
+  >([]);
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       setOrigin(window.location.origin);
@@ -194,6 +211,41 @@ export default function TvDisplaySettings() {
       if (!silent) showToast("error", e?.message || "Errore nel caricamento impostazioni TV");
     } finally {
       if (!silent) setLoading(false);
+    }
+  }
+
+  async function loadBackups() {
+    setLoadingBackups(true);
+    try {
+      const res = await fetch(`/api/tv-display?includeBackups=1&t=${Date.now()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.backups)) setBackups(data.backups);
+    } finally {
+      setLoadingBackups(false);
+    }
+  }
+
+  async function handleRestoreBackup(fileName: string) {
+    if (!confirm("Ripristinare questa versione salvata della configurazione TV?")) return;
+    setRestoringBackup(fileName);
+    try {
+      const res = await fetch("/api/tv-display", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restore-backup", fileName }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Errore nel ripristino");
+      if (json?.config) setConfig(json.config);
+      showToast("success", "Configurazione TV ripristinata dal backup!");
+      setBackupsOpen(false);
+    } catch (e: any) {
+      showToast("error", e?.message || "Errore nel ripristino del backup");
+    } finally {
+      setRestoringBackup(null);
     }
   }
 
@@ -596,6 +648,20 @@ export default function TvDisplaySettings() {
             </button>
           </div>
 
+          <button
+            type="button"
+            onClick={() => {
+              const next = !backupsOpen;
+              setBackupsOpen(next);
+              if (next) loadBackups();
+            }}
+            className="px-3.5 py-2.5 bg-white text-slate-700 border border-slate-200 font-semibold text-xs rounded-xl hover:bg-slate-50 shadow-2xs transition-all inline-flex items-center gap-1.5 cursor-pointer"
+            title="Cronologia salvataggi automatici TV (ultime 25 versioni)"
+          >
+            <History size={14} className="text-slate-500" />
+            <span>Backup</span>
+          </button>
+
           <a
             href="/tv"
             target="_blank"
@@ -610,6 +676,76 @@ export default function TvDisplaySettings() {
       </div>
 
       <div className="p-6 space-y-6">
+        {/* Automatic Backup History Drawer */}
+        {backupsOpen && (
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <History size={15} className="text-[#21b5ba]" />
+                <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">
+                  Backup automatici configurazione TV (ultimi 25 salvataggi)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBackupsOpen(false)}
+                className="p-1 rounded-lg hover:bg-slate-200 text-slate-500 cursor-pointer"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            {loadingBackups ? (
+              <div className="flex items-center gap-2 text-xs text-slate-500 py-2">
+                <Loader2 size={14} className="animate-spin" /> Caricamento cronologia backup...
+              </div>
+            ) : backups.length === 0 ? (
+              <p className="text-xs text-slate-500">Nessun backup precedente disponibile.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                {backups.map((b, idx) => (
+                  <div
+                    key={b.name}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs"
+                  >
+                    <div className="flex items-center gap-2 flex-wrap min-w-0">
+                      <span className="font-bold text-slate-800">
+                        {b.updatedAt
+                          ? new Date(b.updatedAt).toLocaleString("it-IT", {
+                              day: "2-digit",
+                              month: "2-digit",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })
+                          : b.name}
+                      </span>
+                      {idx === 0 && (
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Attuale
+                        </span>
+                      )}
+                      <span className="text-[11px] text-slate-500">
+                        {b.slideCount} slide · layout {b.layoutMode}
+                        {b.hasLogo ? " · logo" : ""}
+                        {b.hasTicker ? " · avvisi" : ""}
+                      </span>
+                    </div>
+                    {idx > 0 && (
+                      <button
+                        type="button"
+                        disabled={restoringBackup === b.name}
+                        onClick={() => handleRestoreBackup(b.name)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        <RotateCcw size={11} />
+                        {restoringBackup === b.name ? "Ripristino..." : "Ripristina"}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {/* Feedback Banner */}
         {feedback && (
           <div

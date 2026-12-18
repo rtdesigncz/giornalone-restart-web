@@ -369,41 +369,127 @@ function parseConfigJson(text: string): TvDisplayConfig {
   };
 }
 
+const TV_CONFIG_KEEP_VERSIONS = 25;
+
+export interface TvConfigBackupMeta {
+  name: string;
+  updatedAt: string;
+  slideCount: number;
+  layoutMode: TvLayoutMode;
+  hasTicker: boolean;
+  hasLogo: boolean;
+}
+
 export async function readTvConfig(
   supabase: ReturnType<typeof getAdminClient>
 ): Promise<TvDisplayConfig> {
   await ensureBucket(supabase);
 
-  const { data: cfgFiles } = await supabase.storage
+  const { data: cfgFiles, error: listErr } = await supabase.storage
     .from(BUCKET_NAME)
     .list(CONFIGS_DIR, { limit: 100, sortBy: { column: "name", order: "desc" } });
 
-  const latestJson = (cfgFiles || [])
-    .filter((f) => f.name && f.name.endsWith(".json"))
-    .sort((a, b) => b.name.localeCompare(a.name))[0];
+  // NEVER silently fall back to an empty/default/legacy config on a Storage list error!
+  if (listErr) {
+    throw new Error(`Impossibile leggere l'elenco configurazioni TV: ${listErr.message || listErr}`);
+  }
 
-  const targetPath = latestJson ? `${CONFIGS_DIR}/${latestJson.name}` : LEGACY_CONFIG_PATH;
-  const { data, error } = await supabase.storage.from(BUCKET_NAME).download(targetPath);
+  const sortedJson = (cfgFiles || [])
+    .filter((f) => f.name && f.name.endsWith(".json"))
+    .sort((a, b) => b.name.localeCompare(a.name));
+
+  // Truly fresh installation (0 config files exist yet)
+  if (sortedJson.length === 0) {
+    return {
+      ...DEFAULT_TV_CONFIG,
+      brandLogo: { ...DEFAULT_TV_BRAND_LOGO },
+      ticker: { ...DEFAULT_TV_TICKER },
+      frame: { ...DEFAULT_TV_FRAME, slots: [] },
+      slides: [],
+    };
+  }
+
+  // Try newest version first; if a concurrent write or transient hiccup hits it, try previous backups!
+  let lastErr: unknown = null;
+  for (const file of sortedJson.slice(0, 10)) {
+    const targetPath = `${CONFIGS_DIR}/${file.name}`;
+    try {
+      const { data, error } = await supabase.storage.from(BUCKET_NAME).download(targetPath);
+      if (error || !data) {
+        lastErr = error || new Error(`Download vuoto per ${targetPath}`);
+        continue;
+      }
+      return parseConfigJson(await data.text());
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  // NEVER silently return DEFAULT_TV_CONFIG when config files exist — throw so writes abort safely!
+  throw new Error(
+    `Errore lettura configurazione TV (salvataggio bloccato per sicurezza): ${
+      (lastErr as any)?.message || String(lastErr || "errore sconosciuto")
+    }`
+  );
+}
+
+export async function listTvConfigBackups(
+  supabase: ReturnType<typeof getAdminClient>,
+  limit = 15
+): Promise<TvConfigBackupMeta[]> {
+  await ensureBucket(supabase);
+  const { data: cfgFiles, error } = await supabase.storage
+    .from(BUCKET_NAME)
+    .list(CONFIGS_DIR, { limit: 100, sortBy: { column: "name", order: "desc" } });
+  if (error || !cfgFiles) return [];
+
+  const sorted = cfgFiles
+    .filter((f) => f.name && f.name.endsWith(".json"))
+    .sort((a, b) => b.name.localeCompare(a.name))
+    .slice(0, limit);
+
+  const results: TvConfigBackupMeta[] = [];
+  await Promise.all(
+    sorted.map(async (f, idx) => {
+      try {
+        const { data } = await supabase.storage
+          .from(BUCKET_NAME)
+          .download(`${CONFIGS_DIR}/${f.name}`);
+        if (!data) return;
+        const parsed = parseConfigJson(await data.text());
+        results[idx] = {
+          name: f.name,
+          updatedAt: parsed.updatedAt || f.updated_at || f.created_at || "",
+          slideCount: parsed.slides.length,
+          layoutMode: parsed.frame.mode,
+          hasTicker: Boolean(parsed.ticker.enabled && parsed.ticker.text.trim()),
+          hasLogo: Boolean(parsed.brandLogo.url || parsed.frame.logoUrl),
+        };
+      } catch {
+        // skip corrupted snapshot
+      }
+    })
+  );
+
+  return results.filter(Boolean);
+}
+
+export async function restoreTvConfigBackup(
+  supabase: ReturnType<typeof getAdminClient>,
+  fileName: string
+): Promise<TvDisplayConfig> {
+  if (!fileName || !/^[0-9]+_[a-f0-9]+\.json$/.test(fileName)) {
+    throw new Error("Nome backup non valido");
+  }
+  await ensureBucket(supabase);
+  const { data, error } = await supabase.storage
+    .from(BUCKET_NAME)
+    .download(`${CONFIGS_DIR}/${fileName}`);
   if (error || !data) {
-    return {
-      ...DEFAULT_TV_CONFIG,
-      brandLogo: { ...DEFAULT_TV_BRAND_LOGO },
-      ticker: { ...DEFAULT_TV_TICKER },
-      frame: { ...DEFAULT_TV_FRAME, slots: [] },
-      slides: [],
-    };
+    throw new Error("Backup selezionato non trovato");
   }
-  try {
-    return parseConfigJson(await data.text());
-  } catch {
-    return {
-      ...DEFAULT_TV_CONFIG,
-      brandLogo: { ...DEFAULT_TV_BRAND_LOGO },
-      ticker: { ...DEFAULT_TV_TICKER },
-      frame: { ...DEFAULT_TV_FRAME, slots: [] },
-      slides: [],
-    };
-  }
+  const restored = parseConfigJson(await data.text());
+  return writeTvConfig(supabase, restored);
 }
 
 export async function writeTvConfig(
@@ -443,14 +529,23 @@ export async function writeTvConfig(
   });
   if (error) throw error;
 
-  const { data: oldFiles } = await supabase.storage
-    .from(BUCKET_NAME)
-    .list(CONFIGS_DIR, { limit: 100 });
-  const toRemove = (oldFiles || [])
-    .filter((f) => f.name && `${CONFIGS_DIR}/${f.name}` !== newPath)
-    .map((f) => `${CONFIGS_DIR}/${f.name}`);
-  if (toRemove.length > 0) {
-    await supabase.storage.from(BUCKET_NAME).remove(toRemove);
+  // Keep the latest 25 versioned snapshots as automatic rollback backups (NEVER delete all previous configs!)
+  try {
+    const { data: oldFiles } = await supabase.storage
+      .from(BUCKET_NAME)
+      .list(CONFIGS_DIR, { limit: 100 });
+    const sorted = (oldFiles || [])
+      .filter((f) => f.name && f.name.endsWith(".json"))
+      .sort((a, b) => b.name.localeCompare(a.name));
+    const toRemove = sorted
+      .slice(TV_CONFIG_KEEP_VERSIONS)
+      .map((f) => `${CONFIGS_DIR}/${f.name}`)
+      .filter((p) => p !== newPath);
+    if (toRemove.length > 0) {
+      await supabase.storage.from(BUCKET_NAME).remove(toRemove);
+    }
+  } catch {
+    // Pruning old backups is best-effort and must never fail the save
   }
 
   return next;
