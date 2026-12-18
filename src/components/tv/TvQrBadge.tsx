@@ -6,6 +6,7 @@ import QRCode from "qrcode";
 interface Props {
   url: string;
   label?: string | null;
+  labelSizePx?: number;
   size?: number;
   compact?: boolean;
   variant?: "overlay" | "slot-horizontal" | "slot-vertical";
@@ -14,6 +15,7 @@ interface Props {
 export default function TvQrBadge({
   url,
   label,
+  labelSizePx,
   size = 128,
   compact = false,
   variant = "overlay",
@@ -88,7 +90,10 @@ export default function TvQrBadge({
         {cleanLabel && (
           <div className="flex-1 min-w-0 text-left flex flex-col justify-center">
             <span
-              className={`font-extrabold whitespace-pre-line break-words ${labelFontClass}`}
+              className={`font-extrabold whitespace-pre-line break-words leading-snug ${
+                labelSizePx ? "" : labelFontClass
+              }`}
+              style={labelSizePx ? { fontSize: `${labelSizePx}px` } : undefined}
             >
               {cleanLabel}
             </span>
@@ -125,7 +130,10 @@ export default function TvQrBadge({
 
         {cleanLabel && (
           <span
-            className={`shrink-0 w-full text-center font-extrabold whitespace-pre-line break-words ${labelFontClass}`}
+            className={`shrink-0 w-full text-center font-extrabold whitespace-pre-line break-words leading-snug ${
+              labelSizePx ? "" : labelFontClass
+            }`}
+            style={labelSizePx ? { fontSize: `${labelSizePx}px` } : undefined}
           >
             {cleanLabel}
           </span>

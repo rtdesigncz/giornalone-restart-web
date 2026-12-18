@@ -194,6 +194,7 @@ export function normalizeSlot(raw: any): TvColumnSlot {
   const rawTitleSize = Number(raw?.titleSizePx);
   const rawSubtitleSize = Number(raw?.subtitleSizePx);
   const rawRadius = Number(raw?.borderRadiusPx);
+  const rawQrLabelSize = Number(raw?.qrLabelSizePx);
 
   return {
     id: String(raw?.id || crypto.randomUUID()),
@@ -228,6 +229,10 @@ export function normalizeSlot(raw: any): TvColumnSlot {
     imageFit: raw?.imageFit === "cover" ? "cover" : "contain",
     qrUrl: typeof raw?.qrUrl === "string" ? raw.qrUrl : "",
     qrLabel: typeof raw?.qrLabel === "string" ? raw.qrLabel : "",
+    qrLabelSizePx:
+      raw?.qrLabelSizePx !== undefined && raw?.qrLabelSizePx !== null && Number.isFinite(rawQrLabelSize)
+        ? Math.max(10, Math.min(36, Math.round(rawQrLabelSize)))
+        : 16,
     qrLayout: raw?.qrLayout === "vertical" ? "vertical" : "horizontal",
     qrFollowActiveSlide: Boolean(raw?.qrFollowActiveSlide),
   };

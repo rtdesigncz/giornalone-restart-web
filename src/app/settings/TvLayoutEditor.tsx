@@ -114,6 +114,7 @@ function makeNewSlot(type: TvColumnSlotType): TvColumnSlot {
     imageFit: "contain",
     qrUrl: "",
     qrLabel: "",
+    qrLabelSizePx: 16,
     qrLayout: "horizontal",
     qrFollowActiveSlide: false,
   };
@@ -1667,14 +1668,32 @@ export default function TvLayoutEditor({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          Scritta accanto / sotto il QR
-                        </label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[11px] font-bold text-slate-700">
+                            Scritta accanto / sotto il QR
+                          </label>
+                          <span className="text-[10px] font-mono text-slate-500">
+                            {selectedSlot.qrLabelSizePx ?? 16}px
+                          </span>
+                        </div>
                         <input
                           value={selectedSlot.qrLabel || ""}
                           onChange={(e) => updateSlot(selectedSlot.id, { qrLabel: e.target.value })}
                           placeholder="Es. Scansiona per prenotare"
                           className="w-full px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold outline-none focus:border-[#21b5ba]"
+                        />
+                        <input
+                          type="range"
+                          min={10}
+                          max={36}
+                          value={selectedSlot.qrLabelSizePx ?? 16}
+                          onChange={(e) =>
+                            updateSlot(selectedSlot.id, {
+                              qrLabelSizePx: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#21b5ba] mt-1.5"
+                          title="Dimensione testo del QR Code"
                         />
                       </div>
                       <div className="grid grid-cols-2 gap-2">

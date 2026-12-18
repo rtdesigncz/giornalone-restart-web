@@ -591,6 +591,7 @@ export default function TvStageRenderer({
             <TvQrBadge
               url={effectiveUrl}
               label={effectiveLabel}
+              labelSizePx={slot.qrLabelSizePx}
               size={inPairedRow ? 105 : 140}
               compact={false}
               variant={qrVariant}
