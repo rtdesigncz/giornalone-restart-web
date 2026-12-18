@@ -50,6 +50,7 @@ import {
   isSlideActiveNow,
 } from "@/lib/tvDisplay";
 import TvInteractiveCanvas, { TvEditorSelection } from "./TvInteractiveCanvas";
+import { optimizeTvImageFile } from "@/lib/tvImageOptimize";
 
 interface Props {
   config: TvDisplayConfig;
@@ -434,13 +435,21 @@ export default function TvLayoutEditor({
     setSlotUploadError("");
     setUploadingSlotId(slotId);
     try {
+      const opt = await optimizeTvImageFile(file, {
+        maxDim: 900,
+        preserveTransparency: true,
+        jpegQuality: 0.9,
+      });
+      const uploadFile = opt.file;
+      const uploadMime = opt.mime || mime;
+
       const signRes = await fetch("/api/tv-display", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "sign-asset",
           assetType: "slotImage",
-          filename: file.name,
+          filename: uploadFile.name,
         }),
       });
       const signJson = await signRes.json();
@@ -448,8 +457,8 @@ export default function TvLayoutEditor({
 
       const putRes = await fetch(signJson.signedUrl, {
         method: "PUT",
-        headers: { "Content-Type": mime, "x-upsert": "true" },
-        body: file,
+        headers: { "Content-Type": uploadMime, "x-upsert": "true" },
+        body: uploadFile,
       });
       if (!putRes.ok) throw new Error(`Upload immagine fallito (HTTP ${putRes.status})`);
 

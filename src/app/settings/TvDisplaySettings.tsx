@@ -54,6 +54,7 @@ import {
 } from "@/lib/tvDisplay";
 import TvQrBadge from "@/components/tv/TvQrBadge";
 import TvLayoutEditor from "./TvLayoutEditor";
+import { optimizeTvImageFile } from "@/lib/tvImageOptimize";
 
 const MAX_UPLOAD_BYTES = 45 * 1024 * 1024; // 45 MB
 
@@ -301,11 +302,24 @@ export default function TvDisplaySettings() {
         const isVideo =
           ["video/mp4", "video/webm"].includes(file.type) || /\.(mp4|webm)$/i.test(file.name);
 
-        setUploadProgress(`Caricamento ${i + 1} di ${validFiles.length}: ${file.name}...`);
+        setUploadProgress(`Ottimizzazione e caricamento ${i + 1} di ${validFiles.length}: ${file.name}...`);
 
-        const dims = isVideo
-          ? await readVideoDimensions(file)
-          : await readImageDimensions(file);
+        let uploadFile = file;
+        let uploadMime = file.type || (isVideo ? "video/mp4" : "image/jpeg");
+        let dims: { width: number; height: number } | null = null;
+
+        if (isVideo) {
+          dims = await readVideoDimensions(file);
+        } else {
+          const opt = await optimizeTvImageFile(file, {
+            maxDim: 1920,
+            preserveTransparency: false,
+            jpegQuality: 0.9,
+          });
+          uploadFile = opt.file;
+          uploadMime = opt.mime;
+          dims = opt.width && opt.height ? { width: opt.width, height: opt.height } : await readImageDimensions(uploadFile);
+        }
 
         // 1. Request signed upload URL
         const signRes = await fetch("/api/tv-display", {
@@ -313,8 +327,8 @@ export default function TvDisplaySettings() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "sign-upload",
-            filename: file.name,
-            contentType: file.type || (isVideo ? "video/mp4" : "image/jpeg"),
+            filename: uploadFile.name,
+            contentType: uploadMime,
           }),
         });
         const signJson = await signRes.json();
@@ -326,10 +340,10 @@ export default function TvDisplaySettings() {
         const putRes = await fetch(signJson.signedUrl, {
           method: "PUT",
           headers: {
-            "Content-Type": file.type || (isVideo ? "video/mp4" : "image/jpeg"),
+            "Content-Type": uploadMime,
             "x-upsert": "true",
           },
-          body: file,
+          body: uploadFile,
         });
         if (!putRes.ok) {
           throw new Error(`Upload su storage fallito per ${file.name}`);

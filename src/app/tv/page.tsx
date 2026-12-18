@@ -139,8 +139,24 @@ export default function TvDisplayPage() {
         if (!buildIdRef.current) {
           buildIdRef.current = data.buildId;
         } else if (buildIdRef.current !== data.buildId) {
-          window.location.reload();
-          return;
+          // Guard against accidental reload loops during rolling deploys (max 1 reload per 60s)
+          const nowMs = Date.now();
+          let lastReload = 0;
+          try {
+            lastReload = Number(window.sessionStorage.getItem("gl_tv_last_build_reload") || "0");
+          } catch {
+            // ignore
+          }
+          if (nowMs - lastReload > 60_000) {
+            try {
+              window.sessionStorage.setItem("gl_tv_last_build_reload", String(nowMs));
+            } catch {
+              // ignore
+            }
+            window.location.reload();
+            return;
+          }
+          buildIdRef.current = data.buildId;
         }
       }
 

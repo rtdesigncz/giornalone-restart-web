@@ -551,7 +551,7 @@ export default function TvStageRenderer({
           color: slotTextColor,
           borderRadius: `${radiusPx}px`,
         }}
-        className={`w-full h-full min-h-0 min-w-0 overflow-hidden flex flex-col items-center justify-center ${
+        className={`w-full ${fillParent ? "h-full" : ""} min-h-0 min-w-0 overflow-hidden flex flex-col items-center justify-center ${
           hasCustomBg
             ? isPreview
               ? "p-1.5"
@@ -709,7 +709,9 @@ export default function TvStageRenderer({
         className="w-full shrink-0 flex items-center justify-center overflow-hidden"
         style={{
           height: `${logoHeightPct}%`,
-          padding: `${scaledLogoMargin}px`,
+          padding: isPreview
+            ? `${scaledLogoMargin}px`
+            : `min(${scaledLogoMargin}px, 3vh) ${scaledLogoMargin}px`,
         }}
       >
         <img
