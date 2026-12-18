@@ -38,6 +38,29 @@ export default function TvDisplayPage() {
   const [now, setNow] = useState<Date>(() => new Date());
   const [scheduleTick, setScheduleTick] = useState(0);
   const [coldStartCurtain, setColdStartCurtain] = useState(false);
+  const [viewportScale, setViewportScale] = useState<{ scale: number; left: number; top: number }>({
+    scale: 1,
+    left: 0,
+    top: 0,
+  });
+
+  useEffect(() => {
+    const updateScale = () => {
+      const vw = window.innerWidth || 1920;
+      const vh = window.innerHeight || 1080;
+      const s = Math.min(vw / 1920, vh / 1080);
+      const renderedW = 1920 * s;
+      const renderedH = 1080 * s;
+      setViewportScale({
+        scale: s,
+        left: Math.max(0, Math.round((vw - renderedW) / 2)),
+        top: Math.max(0, Math.round((vh - renderedH) / 2)),
+      });
+    };
+    updateScale();
+    window.addEventListener("resize", updateScale);
+    return () => window.removeEventListener("resize", updateScale);
+  }, []);
 
   const lastSigRef = useRef<string>("");
   const buildIdRef = useRef<string>("");
@@ -486,19 +509,35 @@ export default function TvDisplayPage() {
         showControls ? "cursor-default" : "cursor-none"
       }`}
     >
-      <TvStageRenderer
-        config={config}
-        activeSlides={activeSlides}
-        safeIndex={safeIndex}
-        incomingIndex={incomingIndex}
-        now={now}
-        loaded={loaded}
-        onAdvanceSlide={handleVideoEnded}
-        onVideoNearEnd={handleVideoNearEnd}
-        ytIframeMapRef={ytIframeMapRef}
-        coldStartCurtain={coldStartCurtain}
-        fallbackCoverImageUrl={fallbackCoverImageUrl}
-      />
+      {/* True 1920x1080 Virtual Stage scaled to fit any TV (720p / 1080p / 4K) -> 100% WYSIWYG with Editor Preview! */}
+      <div
+        style={{
+          width: 1920,
+          height: 1080,
+          position: "absolute",
+          left: viewportScale.left,
+          top: viewportScale.top,
+          transform:
+            Math.abs(viewportScale.scale - 1) < 0.002
+              ? undefined
+              : `scale(${viewportScale.scale})`,
+          transformOrigin: "top left",
+        }}
+      >
+        <TvStageRenderer
+          config={config}
+          activeSlides={activeSlides}
+          safeIndex={safeIndex}
+          incomingIndex={incomingIndex}
+          now={now}
+          loaded={loaded}
+          onAdvanceSlide={handleVideoEnded}
+          onVideoNearEnd={handleVideoNearEnd}
+          ytIframeMapRef={ytIframeMapRef}
+          coldStartCurtain={coldStartCurtain}
+          fallbackCoverImageUrl={fallbackCoverImageUrl}
+        />
+      </div>
 
       {/* Discreet auto-hiding Fullscreen & Slide Indicator Overlay */}
       <div

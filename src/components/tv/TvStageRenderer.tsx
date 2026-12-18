@@ -92,23 +92,17 @@ function formatClockIT(date: Date): { time: string; day: string } {
   }
 }
 
-function scalePreviewPx(px: number, isPreview: boolean, minPreview = 6): number {
-  if (!isPreview) return px;
-  return Math.max(minPreview, Math.round(px * 0.36));
-}
-
-function cornerPositionClass(pos: TvClockPosition | TvQrPosition, isPreview: boolean): string {
-  const pad = isPreview ? "2" : "5";
+function cornerPositionClass(pos: TvClockPosition | TvQrPosition): string {
   switch (pos) {
     case "top-left":
-      return `top-${pad} left-${pad}`;
+      return "top-5 left-5";
     case "bottom-right":
-      return `bottom-${pad} right-${pad}`;
+      return "bottom-5 right-5";
     case "bottom-left":
-      return `bottom-${pad} left-${pad}`;
+      return "bottom-5 left-5";
     case "top-right":
     default:
-      return `top-${pad} right-${pad}`;
+      return "top-5 right-5";
   }
 }
 
@@ -155,8 +149,9 @@ export default function TvStageRenderer({
 
   const logoUrl = brandLogo?.enabled !== false ? brandLogo?.url || frame?.logoUrl || null : null;
   const logoMarginPx = Math.max(0, Math.min(48, brandLogo?.marginPx ?? 14));
-  const scaledLogoMargin = isPreview ? Math.round(logoMarginPx * 0.35) : logoMarginPx;
   const logoHeightPct = Math.max(8, Math.min(28, brandLogo?.heightPercent ?? 16));
+  // Cap vertical logo padding gracefully inside 1080px virtual stage so logo always has generous room
+  const safeLogoVertPad = Math.min(logoMarginPx, Math.round((logoHeightPct / 100) * 1080 * 0.3));
 
   const tickerText = (ticker?.text || "").trim();
   const tickerSubtitle = (ticker?.subtitle || "").trim();
@@ -349,24 +344,13 @@ export default function TvStageRenderer({
         {allowCornerClock && isCornerClock && (
           <div
             className={`absolute ${cornerPositionClass(
-              resolvedClockPos,
-              isPreview
-            )} z-20 rounded-2xl bg-black/65 border border-white/15 backdrop-blur-md text-white shadow-xl pointer-events-none flex items-baseline gap-2 ${
-              isPreview ? "px-2 py-1" : "px-4 py-2"
-            }`}
+              resolvedClockPos
+            )} z-20 rounded-2xl bg-black/65 border border-white/15 backdrop-blur-md text-white shadow-xl pointer-events-none flex items-baseline gap-2.5 px-5 py-2.5`}
           >
-            <span
-              className={`font-black tracking-tight tabular-nums leading-none ${
-                isPreview ? "text-xs" : "text-2xl"
-              }`}
-            >
+            <span className="font-black tracking-tight tabular-nums leading-none text-3xl">
               {clockData.time}
             </span>
-            <span
-              className={`font-bold uppercase tracking-wider text-cyan-300 ${
-                isPreview ? "text-[7px]" : "text-xs"
-              }`}
-            >
+            <span className="font-bold uppercase tracking-wider text-cyan-300 text-sm">
               {clockData.day}
             </span>
           </div>
@@ -374,13 +358,13 @@ export default function TvStageRenderer({
 
         {qrUrl && (
           <div
-            className={`absolute ${cornerPositionClass(qrPos, isPreview)} z-20 pointer-events-none`}
+            className={`absolute ${cornerPositionClass(qrPos)} z-20 pointer-events-none`}
           >
             <TvQrBadge
               url={qrUrl}
               label={activeSlide?.qrLabel}
-              size={isPreview ? 42 : 112}
-              compact={isPreview}
+              size={112}
+              compact={false}
             />
           </div>
         )}
@@ -388,18 +372,15 @@ export default function TvStageRenderer({
     );
   };
 
-  // Horizontal Notice / Banner Bar (used in "bar" and "l-frame" modes — never overlaps media!)
+  // Horizontal Notice / Banner Bar (true 1920x1080 geometry — identical on preview & every TV!)
   const renderHorizontalBar = (inLFrame: boolean) => {
     const cleanText = tickerText || (isPreview ? "Scrivi qui il tuo avviso o slogan..." : "");
     const isStatic = ticker?.mode === "static";
     const repeats = Math.max(2, Math.min(8, Math.ceil(90 / Math.max(10, cleanText.length || 15))));
     const items = Array.from({ length: repeats });
     const showClockInBar = config.showClock && clockPos === "bar";
-    const baseFontPx = Math.max(18, Math.min(72, ticker?.fontSizePx || 32));
-    const displayFontPx = isPreview ? Math.max(8, Math.round(baseFontPx * 0.34)) : baseFontPx;
-    const subtitleFontPx = isPreview
-      ? Math.max(7, Math.round(baseFontPx * 0.21))
-      : Math.max(13, Math.round(baseFontPx * 0.5));
+    const displayFontPx = Math.max(18, Math.min(72, ticker?.fontSizePx || 32));
+    const subtitleFontPx = Math.max(13, Math.round(displayFontPx * 0.52));
 
     return (
       <div
@@ -413,7 +394,7 @@ export default function TvStageRenderer({
         {!inLFrame && logoUrl && (
           <div
             className="shrink-0 h-full flex items-center justify-center"
-            style={{ padding: `${Math.max(2, Math.round(scaledLogoMargin * 0.4))}px ${Math.max(6, scaledLogoMargin)}px` }}
+            style={{ padding: `${Math.max(4, Math.round(logoMarginPx * 0.4))}px ${Math.max(10, logoMarginPx)}px` }}
           >
             <img
               src={logoUrl}
@@ -427,15 +408,13 @@ export default function TvStageRenderer({
         {/* Customizable Badge */}
         {showBadge && (
           <div
-            className={`shrink-0 h-full flex items-center justify-center gap-2 font-black uppercase tracking-wider ${
-              isPreview ? "px-2.5 text-[9px]" : "px-6 text-base"
-            }`}
+            className="shrink-0 h-full flex items-center justify-center gap-2.5 font-black uppercase tracking-wider px-6 text-base"
             style={{
               backgroundColor: ticker?.badgeBgColor || "#0891b2",
               color: ticker?.badgeTextColor || "#ffffff",
             }}
           >
-            {renderTickerIcon(ticker?.badgeIcon || "none", isPreview ? 11 : 22)}
+            {renderTickerIcon(ticker?.badgeIcon || "none", 26)}
             {ticker?.badgeText?.trim() && <span>{ticker.badgeText.trim()}</span>}
           </div>
         )}
@@ -443,14 +422,10 @@ export default function TvStageRenderer({
         {/* Main Bar Content */}
         <div className="flex-1 h-full overflow-hidden relative flex items-center min-w-0">
           {isStatic ? (
-            <div
-              className={`w-full flex flex-col justify-center ${
-                isPreview ? "px-2.5" : inLFrame ? "px-6" : "px-5"
-              }`}
-            >
+            <div className={`w-full flex flex-col justify-center ${inLFrame ? "px-7" : "px-6"}`}>
               {cleanText && (
                 <div
-                  className="font-black tracking-tight leading-tight truncate"
+                  className="font-black tracking-tight leading-tight break-words"
                   style={{ fontSize: `${displayFontPx}px` }}
                 >
                   {cleanText}
@@ -458,7 +433,7 @@ export default function TvStageRenderer({
               )}
               {tickerSubtitle && (
                 <div
-                  className={`font-bold opacity-85 truncate ${isPreview ? "mt-0.5" : "mt-1"}`}
+                  className="font-bold opacity-90 mt-1.5 break-words"
                   style={{ fontSize: `${subtitleFontPx}px` }}
                 >
                   {tickerSubtitle}
@@ -475,21 +450,17 @@ export default function TvStageRenderer({
               {[0, 1].map((half) => (
                 <div
                   key={half}
-                  className={`flex items-center shrink-0 justify-around ${
-                    isPreview ? "min-w-[360px]" : "min-w-[100vw]"
-                  }`}
+                  className="flex items-center shrink-0 justify-around min-w-[1600px]"
                 >
                   {items.map((_, idx) => (
                     <span
                       key={idx}
-                      className={`inline-flex items-center font-extrabold tracking-wide whitespace-nowrap leading-none ${
-                        isPreview ? "px-4" : "px-10"
-                      }`}
+                      className="inline-flex items-center font-extrabold tracking-wide whitespace-nowrap leading-none px-10"
                       style={{ fontSize: `${displayFontPx}px` }}
                     >
                       <span>{cleanText}</span>
                       <span
-                        className={isPreview ? "opacity-60 ml-6" : "opacity-60 ml-14"}
+                        className="opacity-60 ml-14"
                         style={{ color: ticker?.badgeBgColor || "#21b5ba" }}
                       >
                         •
@@ -504,23 +475,11 @@ export default function TvStageRenderer({
 
         {/* Clock inside horizontal bar (when clockPosition === "bar") */}
         {showClockInBar && (
-          <div
-            className={`shrink-0 h-full flex items-center gap-2 border-l border-white/15 ${
-              isPreview ? "px-2" : "px-5"
-            }`}
-          >
-            <span
-              className={`font-black tabular-nums leading-none ${
-                isPreview ? "text-[11px]" : "text-2xl"
-              }`}
-            >
+          <div className="shrink-0 h-full flex items-center gap-2.5 border-l border-white/15 px-6">
+            <span className="font-black tabular-nums leading-none text-3xl">
               {clockData.time}
             </span>
-            <span
-              className={`font-bold uppercase tracking-wider opacity-80 ${
-                isPreview ? "text-[8px]" : "text-xs"
-              }`}
-            >
+            <span className="font-bold uppercase tracking-wider opacity-80 text-sm">
               {clockData.day}
             </span>
           </div>
@@ -529,18 +488,21 @@ export default function TvStageRenderer({
     );
   };
 
-  // Render a single modular column slot (Text / Image / QR / Clock)
+  // Render a single modular column slot (true 1920x1080 pixel geometry — 100% identical on preview & TV!)
   const renderColumnSlot = (slot: TvColumnSlot, inPairedRow = false, fillParent = false) => {
     const flexGrow = fillParent ? 1 : getSlotHeightWeight(slot);
     const hasCustomBg = Boolean(slot.bgColor);
     const slotTextColor = slot.textColor || frame?.textColor || "#ffffff";
     const isQrSlot = slot.type === "qr";
-    const radiusPx = scalePreviewPx(slot.borderRadiusPx ?? 16, isPreview, 3);
-    const titlePx = scalePreviewPx(slot.titleSizePx ?? (inPairedRow ? 19 : 24), isPreview, 7);
-    const subtitlePx = scalePreviewPx(slot.subtitleSizePx ?? (inPairedRow ? 13 : 15), isPreview, 6);
+    const radiusPx = slot.borderRadiusPx ?? 16;
+    const titlePx = slot.titleSizePx ?? (inPairedRow ? 19 : 24);
+    const subtitlePx = slot.subtitleSizePx ?? (inPairedRow ? 13 : 15);
     const alignClass =
       slot.align === "left" ? "text-left" : slot.align === "right" ? "text-right" : "text-center";
-    const imgFitClass = slot.imageFit === "cover" ? "object-cover w-full h-full" : "max-w-full max-h-full object-contain";
+    const imgFitClass =
+      slot.imageFit === "cover"
+        ? "object-cover w-full h-full"
+        : "max-w-full max-h-full object-contain";
 
     return (
       <div
@@ -553,16 +515,12 @@ export default function TvStageRenderer({
         }}
         className={`w-full ${fillParent ? "h-full" : ""} min-h-0 min-w-0 overflow-hidden flex flex-col items-center justify-center ${
           hasCustomBg
-            ? isPreview
-              ? "p-1.5"
-              : isQrSlot || inPairedRow
-                ? "p-2.5"
-                : "p-4"
-            : isPreview
-              ? "px-1 py-0.5"
-              : isQrSlot || inPairedRow
-                ? "px-2 py-1"
-                : "px-3 py-1.5"
+            ? isQrSlot || inPairedRow
+              ? "p-3"
+              : "p-4"
+            : isQrSlot || inPairedRow
+              ? "px-2 py-1"
+              : "px-3 py-1.5"
         }`}
       >
         {slot.type === "text" && (
@@ -577,16 +535,14 @@ export default function TvStageRenderer({
             )}
             {slot.subtitle?.trim() && (
               <div
-                className={`font-semibold opacity-85 leading-snug break-words ${
-                  isPreview ? "mt-0.5" : "mt-1.5"
-                }`}
+                className="font-semibold opacity-85 leading-snug break-words mt-1.5"
                 style={{ fontSize: `${subtitlePx}px` }}
               >
                 {slot.subtitle.trim()}
               </div>
             )}
             {isPreview && !slot.title?.trim() && !slot.subtitle?.trim() && (
-              <span className="opacity-45 text-[8px] font-bold uppercase">Slot Testo</span>
+              <span className="opacity-45 text-sm font-bold uppercase">Slot Testo</span>
             )}
           </div>
         )}
@@ -595,22 +551,21 @@ export default function TvStageRenderer({
           slot.imageUrl ? (
             <div
               className="w-full h-full flex items-center justify-center overflow-hidden"
-              style={{
-                padding: isPreview
-                  ? Math.round((slot.imagePaddingPx ?? 6) * 0.35)
-                  : slot.imagePaddingPx ?? 6,
-              }}
+              style={{ padding: slot.imagePaddingPx ?? 6 }}
             >
               <img
                 src={slot.imageUrl}
                 alt="Immagine slot"
                 className={`${imgFitClass} block`}
-                style={{ borderRadius: slot.imageFit === "cover" ? `${Math.max(0, radiusPx - 2)}px` : undefined }}
+                style={{
+                  borderRadius:
+                    slot.imageFit === "cover" ? `${Math.max(0, radiusPx - 2)}px` : undefined,
+                }}
                 draggable={false}
               />
             </div>
           ) : isPreview ? (
-            <span className="opacity-45 text-[8px] font-bold uppercase">Slot Immagine</span>
+            <span className="opacity-45 text-sm font-bold uppercase">Slot Immagine</span>
           ) : null
         )}
 
@@ -618,13 +573,14 @@ export default function TvStageRenderer({
           const effectiveUrl = slot.qrFollowActiveSlide
             ? (activeSlide?.qrUrl || slot.qrUrl || "").trim()
             : (slot.qrUrl || "").trim();
-          const effectiveLabel = slot.qrFollowActiveSlide && activeSlide?.qrUrl
-            ? activeSlide.qrLabel
-            : slot.qrLabel;
+          const effectiveLabel =
+            slot.qrFollowActiveSlide && activeSlide?.qrUrl
+              ? activeSlide.qrLabel
+              : slot.qrLabel;
 
           if (!effectiveUrl) {
             return isPreview ? (
-              <span className="opacity-45 text-[8px] font-bold uppercase">Slot QR Code</span>
+              <span className="opacity-45 text-sm font-bold uppercase">Slot QR Code</span>
             ) : null;
           }
 
@@ -636,7 +592,7 @@ export default function TvStageRenderer({
               url={effectiveUrl}
               label={effectiveLabel}
               size={inPairedRow ? 105 : 140}
-              compact={isPreview}
+              compact={false}
               variant={qrVariant}
             />
           );
@@ -646,22 +602,18 @@ export default function TvStageRenderer({
           <div className="text-center">
             <div
               className={`font-black tabular-nums leading-none ${
-                isPreview
-                  ? inPairedRow
-                    ? "text-[10px]"
-                    : "text-xs"
-                  : inPairedRow
-                    ? "text-2xl xl:text-3xl"
-                    : getSlotHeightWeight(slot) >= 35
-                      ? "text-4xl xl:text-5xl"
-                      : "text-3xl xl:text-4xl"
+                inPairedRow
+                  ? "text-3xl"
+                  : getSlotHeightWeight(slot) >= 35
+                    ? "text-5xl"
+                    : "text-4xl"
               }`}
             >
               {clockData.time}
             </div>
             <div
-              className={`font-bold uppercase tracking-wider opacity-80 ${
-                isPreview ? "text-[7px] mt-0.5" : inPairedRow ? "text-[10px] mt-1" : "text-xs xl:text-sm mt-1.5"
+              className={`font-bold uppercase tracking-wider opacity-85 ${
+                inPairedRow ? "text-xs mt-1" : "text-sm mt-1.5"
               }`}
             >
               {clockData.day}
@@ -672,7 +624,7 @@ export default function TvStageRenderer({
     );
   };
 
-  // --- MODE 3: L-FRAME (Full-height column with Movable LOGO + Variable/Paired Slots | Media + Bar) ---
+  // --- MODE 3: L-FRAME (True 1920x1080 virtual stage — 100% WYSIWYG across preview & all TVs!) ---
   if (layoutMode === "l-frame") {
     const sideW = Math.max(15, Math.min(36, frame?.sizePercent || 22));
     const mediaW = 100 - sideW;
@@ -697,8 +649,8 @@ export default function TvStageRenderer({
     const hasClockSlot = slots.some((sl) => sl.type === "clock");
     const hasFollowQrSlot = slots.some((sl) => sl.type === "qr" && sl.qrFollowActiveSlide);
 
-    const colPadPx = scalePreviewPx(frame?.columnPaddingPx ?? 14, isPreview, 3);
-    const slotGapPx = scalePreviewPx(frame?.slotGapPx ?? 12, isPreview, 3);
+    const colPadPx = frame?.columnPaddingPx ?? 14;
+    const slotGapPx = frame?.slotGapPx ?? 12;
     const clampedLogoIdx = Math.max(0, Math.min(slotRows.length, frame?.logoIndex ?? 0));
 
     // Interleave Logo at logoIndex among slot rows so dragging Logo works identically on /tv!
@@ -709,9 +661,7 @@ export default function TvStageRenderer({
         className="w-full shrink-0 flex items-center justify-center overflow-hidden"
         style={{
           height: `${logoHeightPct}%`,
-          padding: isPreview
-            ? `${scaledLogoMargin}px`
-            : `min(${scaledLogoMargin}px, 3vh) ${scaledLogoMargin}px`,
+          padding: `${safeLogoVertPad}px ${logoMarginPx}px`,
         }}
       >
         <img
@@ -786,30 +736,18 @@ export default function TvStageRenderer({
           {columnNodes.length > 0 ? (
             columnNodes
           ) : isPreview ? (
-            <div className="flex-1 flex items-center justify-center text-center opacity-45 text-[8px] font-bold uppercase tracking-wider px-2 border border-dashed border-current rounded-lg">
+            <div className="flex-1 flex items-center justify-center text-center opacity-45 text-sm font-bold uppercase tracking-wider px-4 border-2 border-dashed border-current rounded-2xl">
               Aggiungi slot alla colonna
             </div>
           ) : null}
 
           {/* Fallback clock at bottom of column if user picked clockPosition="slot" without adding a clock slot yet */}
           {config.showClock && clockPos === "slot" && !hasClockSlot && (
-            <div
-              className={`shrink-0 text-center rounded-xl bg-black/15 ${
-                isPreview ? "py-1 px-1.5" : "py-3 px-3"
-              }`}
-            >
-              <div
-                className={`font-black tabular-nums leading-none ${
-                  isPreview ? "text-xs" : "text-3xl"
-                }`}
-              >
+            <div className="shrink-0 text-center rounded-2xl bg-black/15 py-3 px-3">
+              <div className="font-black tabular-nums leading-none text-3xl">
                 {clockData.time}
               </div>
-              <div
-                className={`font-bold uppercase tracking-wider opacity-80 ${
-                  isPreview ? "text-[7px] mt-0.5" : "text-xs mt-1"
-                }`}
-              >
+              <div className="font-bold uppercase tracking-wider opacity-80 text-xs mt-1">
                 {clockData.day}
               </div>
             </div>

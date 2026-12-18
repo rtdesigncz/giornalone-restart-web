@@ -1,7 +1,7 @@
 // src/app/settings/TvInteractiveCanvas.tsx
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragEndEvent,
@@ -193,6 +193,25 @@ export default function TvInteractiveCanvas({
   const colRef = useRef<HTMLDivElement>(null);
 
   const [dragBadge, setDragBadge] = useState<string | null>(null);
+  const [stageScale, setStageScale] = useState<number>(0.35);
+
+  // Measure actual preview box width so the 1920x1080 TV stage scales mathematically 1:1!
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setStageScale(w / 1920);
+    };
+    update();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(update);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
 
   const frame = previewConfig.frame;
   const brandLogo = previewConfig.brandLogo;
@@ -399,8 +418,8 @@ export default function TvInteractiveCanvas({
     window.addEventListener("pointerup", onUp);
   };
 
-  const colPadPreview = Math.max(3, Math.round((frame.columnPaddingPx ?? 14) * 0.36));
-  const slotGapPreview = Math.max(3, Math.round((frame.slotGapPx ?? 12) * 0.36));
+  const colPadPreview = Math.max(0, Math.round((frame.columnPaddingPx ?? 14) * stageScale));
+  const slotGapPreview = Math.max(0, Math.round((frame.slotGapPx ?? 12) * stageScale));
 
   return (
     <div className="space-y-2">
@@ -408,15 +427,25 @@ export default function TvInteractiveCanvas({
         ref={stageRef}
         className="w-full aspect-video rounded-2xl overflow-hidden border-2 border-slate-800 shadow-lg bg-black relative select-none"
       >
-        {/* 1. Faithful Live TV Stage Underneath */}
-        <TvStageRenderer
-          config={previewConfig}
-          activeSlides={previewSlides}
-          safeIndex={0}
-          now={new Date()}
-          loaded={true}
-          isPreview={true}
-        />
+        {/* 1. True 1920x1080 Virtual TV Stage scaled mathematically -> 100% WYSIWYG match with /tv! */}
+        <div
+          style={{
+            width: 1920,
+            height: 1080,
+            transform: `scale(${stageScale})`,
+            transformOrigin: "top left",
+          }}
+          className="absolute top-0 left-0 pointer-events-none"
+        >
+          <TvStageRenderer
+            config={previewConfig}
+            activeSlides={previewSlides}
+            safeIndex={0}
+            now={new Date()}
+            loaded={true}
+            isPreview={true}
+          />
+        </div>
 
         {/* 2. Interactive Visual Overlay (Click-to-Select + Resize Handles + Drag & Drop!) */}
         {layoutMode === "l-frame" && (
